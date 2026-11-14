@@ -95,6 +95,11 @@ export type StartTtsJobBody = {
     bgmEnabled?: boolean;
 };
 
+export type UpdateTtsJobRangeBody = {
+    scope?: TtsScope;
+    chapterRange?: string;
+};
+
 export function isActiveTtsJob(job: TtsJob | null | undefined): boolean {
     return job?.status === 'pending' || job?.status === 'running';
 }
@@ -141,5 +146,8 @@ export const getTtsLogs = (lines = 150) =>
     });
 
 export const startTtsJob = (body: StartTtsJobBody) => axiosClient.post<TtsJob>('/tts/jobs', body);
+
+export const updateTtsJobRange = (body: UpdateTtsJobRangeBody) =>
+    axiosClient.put<TtsJob>('/tts/jobs/current/range', body);
 
 export const stopTtsJob = () => axiosClient.post<TtsJob>('/tts/jobs/stop');

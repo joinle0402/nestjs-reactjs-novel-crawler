@@ -11,6 +11,7 @@ import { NovelsService } from 'src/novels/novels.service';
 import { TtsJob, TTS_ENGINES, type TtsEngine, type TtsJobStatus, type TtsScope } from './entities/tts-job.entity';
 import { resolveWorkerDir, TtsSettingsService } from './tts-settings.service';
 import { StartTtsJobRequest } from './dtos/requests/start-tts-job.request';
+import { UpdateTtsJobRangeRequest } from './dtos/requests/update-tts-job-range.request';
 import { TtsJobProgress, TtsJobResponse } from './dtos/responses/tts-job.response';
 import { TtsChapterPreview, TtsPreviewResponse } from './dtos/responses/tts-preview.response';
 import {
@@ -86,6 +87,34 @@ export class TtsService {
         return this.toResponse(saved, novel.title, facts);
     }
 
+    /**
+     * Đổi phạm vi chương của job đang chạy. Worker đọc lại `chapter_range`
+     * trong lúc chạy nên không cần dừng/tạo lại job.
+     */
+    async updateActiveRange(request: UpdateTtsJobRangeRequest): Promise<TtsJobResponse> {
+        const active = await this.findActive();
+        throwUnless(active, 'Không có job TTS đang chạy', HttpStatus.NOT_FOUND);
+
+        const novel = await this.novelsService.findOne(active.novelId);
+        const facts = await this.loadFacts(novel.id);
+        const scope = request.scope ?? active.scope;
+        const chapterRange = request.chapterRange !== undefined ? request.chapterRange : (active.chapterRange ?? undefined);
+        const resolved = this.resolveScope(facts, scope, chapterRange, true);
+
+        const result = await this.jobsRepository.update(
+            { id: active.id, status: In(['pending', 'running']) },
+            {
+                scope,
+                chapterRange: resolved.chapterRange,
+                chapterNumbers: resolved.numbers,
+            },
+        );
+        throwUnless(result.affected, 'Job TTS đã kết thúc', HttpStatus.CONFLICT);
+
+        const updated = await this.jobsRepository.findOneByOrFail({ id: active.id });
+        return this.toResponse(updated, novel.title, facts);
+    }
+
     /** Dùng cho lịch tự động: đọc trạng thái một job cụ thể. */
     async getById(id: number): Promise<TtsJobResponse | null> {
         const job = await this.jobsRepository.findOneBy({ id });
@@ -148,6 +177,7 @@ export class TtsService {
         facts: ChapterFact[],
         scope: TtsScope,
         chapterRange: string | undefined,
+        includeDone = false,
     ): { chapterRange: string | null; numbers: number[] } {
         if (scope === 'missing') {
             return { chapterRange: null, numbers: this.workNumbers(facts, scope) };
@@ -167,7 +197,22 @@ export class TtsService {
             }
             throw error;
         }
-        return { chapterRange: text, numbers: this.workNumbers(facts, scope, parsed) };
+        return {
+            chapterRange: text,
+            numbers: includeDone ? this.scopeNumbers(facts, parsed) : this.workNumbers(facts, scope, parsed),
+        };
+    }
+
+    /** Chương thuộc phạm vi, kể cả chương đã có MP3 (để tiến độ không tụt khi mở rộng). */
+    private scopeNumbers(facts: ChapterFact[], parsed: ChapterRange): number[] {
+        const wanted = parsed.kind === 'all' ? null : new Set(parsed.numbers);
+        return facts
+            .filter(
+                (fact) =>
+                    (fact.hasMp3 || fact.hasContent) &&
+                    (wanted === null || wanted.has(fact.chapterNumber)),
+            )
+            .map((fact) => fact.chapterNumber);
     }
 
     private chapterPreview(facts: ChapterFact[], text: string): TtsChapterPreview {

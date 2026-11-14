@@ -48,6 +48,7 @@ from config import (
 from db import (
     Chapter,
     STATUS_FAILED,
+    _mp3_needs_generation,
     chapter_has_content,
     get_chapters_for_novel,
     get_chapters_without_mp3,
@@ -984,41 +985,113 @@ async def _generate_all_mp3(
     rate: str,
     use_bgm: bool = False,
     quiet: bool = False,
+    chapter_supplier: Callable[[], list[Chapter]] | None = None,
+    poll_interval: float = 2.0,
 ) -> tuple[list[Path], list[Chapter]]:
+    """Tạo MP3 song song, có thể đổi danh sách chương ngay giữa chừng.
+
+    Khi có ``chapter_supplier``, vòng lặp đọc lại danh sách chương của job mỗi
+    ``poll_interval`` giây: chương mới được thêm vào hàng đợi, chương chưa bắt
+    đầu bị bỏ khỏi hàng đợi. Chương đang chạy vẫn hoàn thành để không bỏ dở
+    file MP3.
+    """
     chapter_sem = asyncio.Semaphore(TTS_CONCURRENCY)
     chunk_sem = asyncio.Semaphore(TTS_CHUNK_CONCURRENCY)
-    total = len(chapters)
-    tasks = []
-    for idx, ch in enumerate(chapters, start=1):
-        filename = f"{ch.chapter_number:04d}_{_safe_filename(ch.title)}.mp3"
-        output_path = novel_dir / filename
-        tasks.append(
-            _tts_chapter(
-                ch,
-                output_path,
-                idx,
-                total,
-                chapter_sem,
-                chunk_sem,
-                engine=engine,
-                voice=voice,
-                rate=rate,
-                use_bgm=use_bgm,
-                quiet=quiet,
-            )
-        )
 
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-
+    queue: list[Chapter] = list(chapters)
+    running: dict[int, asyncio.Task] = {}
+    running_chapters: dict[int, Chapter] = {}
     success: list[Path] = []
     failed: list[Chapter] = []
-    for ch, result in zip(chapters, results):
-        if isinstance(result, Exception):
+    settled: set[int] = set()
+    started = 0
+    total_hint = len(chapters)
+
+    def poll_scope() -> dict[int, Chapter] | None:
+        """None = giữ kế hoạch cũ (đọc lỗi); {} = job không còn chương."""
+        if chapter_supplier is None:
+            return None
+        try:
+            fresh = chapter_supplier()
+        except Exception as exc:  # DB chập chờn: giữ nguyên kế hoạch hiện tại
             if not quiet:
-                log_message(f"  Lỗi TTS: {ch.title} — {result}")
-            failed.append(ch)
-        else:
-            success.append(result)
+                log_message(f"[TTS] Không đọc lại phạm vi chương: {exc}")
+            return None
+        return {
+            ch.chapter_number: ch
+            for ch in fresh
+            if _mp3_needs_generation(ch.mp3_path) and chapter_has_content(ch.content)
+        }
+
+    while True:
+        if chapter_supplier is not None:
+            desired = poll_scope()
+            if desired is not None:
+                queued_numbers = {ch.chapter_number for ch in queue}
+                kept = [ch for ch in queue if ch.chapter_number in desired]
+                removed = [ch.chapter_number for ch in queue if ch.chapter_number not in desired]
+                added = [
+                    desired[number]
+                    for number in sorted(desired)
+                    if number not in queued_numbers
+                    and number not in running
+                    and number not in settled
+                ]
+                queue = sort_chapters_for_tts(kept + added)
+                if (added or removed) and not quiet:
+                    parts: list[str] = []
+                    if added:
+                        parts.append("thêm " + ", ".join(str(ch.chapter_number) for ch in added))
+                    if removed:
+                        parts.append("bỏ " + ", ".join(str(n) for n in sorted(removed)))
+                    log_message(f"[TTS] Cập nhật phạm vi: {'; '.join(parts)}")
+
+        while queue and len(running) < max(1, TTS_CONCURRENCY):
+            ch = queue.pop(0)
+            if ch.chapter_number in settled or ch.chapter_number in running:
+                continue
+            started += 1
+            total_hint = max(total_hint, started + len(queue) + len(running))
+            filename = f"{ch.chapter_number:04d}_{_safe_filename(ch.title)}.mp3"
+            output_path = novel_dir / filename
+            running[ch.chapter_number] = asyncio.create_task(
+                _tts_chapter(
+                    ch,
+                    output_path,
+                    started,
+                    total_hint,
+                    chapter_sem,
+                    chunk_sem,
+                    engine=engine,
+                    voice=voice,
+                    rate=rate,
+                    use_bgm=use_bgm,
+                    quiet=quiet,
+                )
+            )
+            running_chapters[ch.chapter_number] = ch
+
+        if not running:
+            break
+
+        finished_tasks, _ = await asyncio.wait(
+            running.values(),
+            timeout=poll_interval if chapter_supplier is not None else None,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for number, task in list(running.items()):
+            if task not in finished_tasks:
+                continue
+            del running[number]
+            ch = running_chapters.pop(number)
+            settled.add(number)
+            result = task.exception()
+            if result is not None:
+                if not quiet:
+                    log_message(f"  Lỗi TTS: {ch.title} — {result}")
+                failed.append(ch)
+            else:
+                success.append(task.result())
 
     return success, failed
 
@@ -1136,8 +1209,13 @@ def generate_mp3_for_novel(
     engine: str | None = None,
     quiet: bool = False,
     use_bgm: bool | None = None,
+    chapter_supplier: Callable[[], list[Chapter]] | None = None,
 ) -> list[Path]:
     """Tạo 1 file MP3 cho mỗi chương chưa có audio hợp lệ (song song).
+
+    ``chapter_supplier`` (job web dùng) trả về danh sách chương hiện tại của
+    job; worker đọc lại định kỳ để thêm/bớt chương khi người dùng sửa phạm vi
+    mà không phải dừng job.
 
     use_bgm=None đọc bật/tắt từ tts_settings.json. Khi bật, nhạc nền được trộn
     thẳng vào MP3 chương và chương được đánh dấu has_bgm để player không chồng thêm.
@@ -1160,10 +1238,12 @@ def generate_mp3_for_novel(
         log_message(f"Nhạc nền: {BGM_PATH} ({BGM_VOLUME_DB} dB, loop={BGM_LOOP})")
 
     all_chapters = get_chapters_for_novel(novel_id)
-    need_mp3 = get_chapters_without_mp3(novel_id)
-
-    if chapter_numbers is not None:
-        need_mp3 = [ch for ch in need_mp3 if ch.chapter_number in chapter_numbers]
+    if chapter_supplier is not None:
+        need_mp3 = [ch for ch in chapter_supplier() if _mp3_needs_generation(ch.mp3_path)]
+    else:
+        need_mp3 = get_chapters_without_mp3(novel_id)
+        if chapter_numbers is not None:
+            need_mp3 = [ch for ch in need_mp3 if ch.chapter_number in chapter_numbers]
 
     empty_skipped: list[Chapter] = []
     chapters: list[Chapter] = []
@@ -1175,9 +1255,10 @@ def generate_mp3_for_novel(
 
     chapters = sort_chapters_for_tts(chapters)
 
-    already_have = len(all_chapters) - len(need_mp3)
-    if already_have > 0 and not quiet:
-        log_message(f"Bỏ qua {already_have} chương đã có MP3 hợp lệ.")
+    if chapter_supplier is None:
+        already_have = len(all_chapters) - len(need_mp3)
+        if already_have > 0 and not quiet:
+            log_message(f"Bỏ qua {already_have} chương đã có MP3 hợp lệ.")
 
     if not chapters:
         if not quiet:
@@ -1213,6 +1294,7 @@ def generate_mp3_for_novel(
                     rate=rate,
                     use_bgm=mix_bgm,
                     quiet=quiet,
+                    chapter_supplier=chapter_supplier,
                 )
             )
         except KeyboardInterrupt:

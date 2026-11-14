@@ -6,6 +6,7 @@ import { TtsService } from './tts.service';
 import { TtsSettingsService } from './tts-settings.service';
 import { TtsSampleService } from './tts-sample.service';
 import { StartTtsJobRequest } from './dtos/requests/start-tts-job.request';
+import { UpdateTtsJobRangeRequest } from './dtos/requests/update-tts-job-range.request';
 import { TtsSampleRequest } from './dtos/requests/tts-sample.request';
 import { TtsSavedSampleQuery } from './dtos/requests/tts-saved-sample.query';
 import { UpdateTtsSettingsRequest } from './dtos/requests/update-tts-settings.request';
@@ -109,5 +110,12 @@ export class TtsController {
     @ApiOkResponse({ type: TtsJobResponse })
     stop(): Promise<TtsJobResponse> {
         return this.ttsService.stop();
+    }
+
+    @Put('jobs/current/range')
+    @ApiOperation({ summary: 'Đổi phạm vi chương của job đang chạy (thêm/bớt chương, không cần dừng job)' })
+    @ApiOkResponse({ type: TtsJobResponse })
+    updateActiveRange(@Body() request: UpdateTtsJobRangeRequest): Promise<TtsJobResponse> {
+        return this.ttsService.updateActiveRange(request);
     }
 }

@@ -7,10 +7,12 @@ import {
     StopOutlined,
     ExclamationCircleOutlined,
     SyncOutlined,
+    EditOutlined,
 } from '@ant-design/icons';
 import { Link } from 'react-router-dom';
 import type { TtsJob } from '@/features/tts/api/ttsApi.ts';
 import { useStopTtsJobMutation, useTtsLogsQuery } from '@/features/tts/hooks/useTtsQueries.ts';
+import { TtsRangeModal } from '@/features/tts/components/TtsRangeModal.tsx';
 import { getErrorMessage } from '@/shared/api/errorMessage.ts';
 
 type TtsJobLineProps = {
@@ -21,6 +23,7 @@ export function TtsJobLine({ job }: TtsJobLineProps) {
     const { token } = theme.useToken();
     const stopMutation = useStopTtsJobMutation();
     const [logOpen, setLogOpen] = useState(false);
+    const [rangeOpen, setRangeOpen] = useState(false);
     const logQuery = useTtsLogsQuery(logOpen);
     const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -73,6 +76,10 @@ export function TtsJobLine({ job }: TtsJobLineProps) {
                             {isPending ? 'Đang khởi động model...' : `Đang chạy: ${done}/${total} chương (${overallPercent}%)`}
                         </Tag>
 
+                        {job.scope === 'chapters' && job.chapterRange ? (
+                            <Tag color="geekblue">Phạm vi: {job.chapterRange}</Tag>
+                        ) : null}
+
                         {currentChapterNumber ? (
                             <span className="tts-job-bar__sub">
                                 <strong>Ch.{currentChapterNumber}</strong>
@@ -117,6 +124,13 @@ export function TtsJobLine({ job }: TtsJobLineProps) {
                     </Button>
                     <Button
                         size="small"
+                        icon={<EditOutlined />}
+                        onClick={() => setRangeOpen(true)}
+                    >
+                        Sửa phạm vi
+                    </Button>
+                    <Button
+                        size="small"
                         danger
                         icon={<StopOutlined />}
                         loading={stopMutation.isPending}
@@ -126,6 +140,8 @@ export function TtsJobLine({ job }: TtsJobLineProps) {
                     </Button>
                 </Space>
             </div>
+
+            <TtsRangeModal open={rangeOpen} job={job} onClose={() => setRangeOpen(false)} />
 
             <Drawer
                 title={

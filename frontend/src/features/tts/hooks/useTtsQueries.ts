@@ -10,9 +10,11 @@ import {
     startTtsJob,
     stopTtsJob,
     synthesizeTtsSample,
+    updateTtsJobRange,
     updateTtsSettings,
     type StartTtsJobBody,
     type TtsSampleBody,
+    type UpdateTtsJobRangeBody,
     type UpdateTtsSettingsBody,
 } from '@/features/tts/api/ttsApi.ts';
 import { chapterKeys } from '@/features/chapters/hooks/useChaptersQuery.ts';
@@ -107,6 +109,17 @@ export function useStartTtsJobMutation() {
         mutationFn: (body: StartTtsJobBody) => startTtsJob(body),
         onSuccess: (job) => {
             queryClient.setQueryData(ttsKeys.current, job);
+        },
+    });
+}
+
+export function useUpdateTtsJobRangeMutation() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (body: UpdateTtsJobRangeBody) => updateTtsJobRange(body),
+        onSuccess: (job) => {
+            queryClient.setQueryData(ttsKeys.current, job);
+            void queryClient.invalidateQueries({ queryKey: ttsKeys.previews });
         },
     });
 }

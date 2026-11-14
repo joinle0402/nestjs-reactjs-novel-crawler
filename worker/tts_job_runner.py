@@ -15,6 +15,7 @@ if str(WORKER_DIR) not in sys.path:
 
 from chapter_range import ChapterRangeError, parse_chapter_range
 from db import (
+    Chapter,
     _mp3_needs_generation,
     chapter_has_content,
     get_chapters_for_novel,
@@ -64,7 +65,7 @@ def _watch_stop(job_id: int, stop_event: threading.Event) -> None:
             return
 
 
-def resolve_work_numbers(job: dict) -> list[int]:
+def resolve_work_chapters(job: dict) -> list[Chapter]:
     chapters = get_chapters_for_novel(int(job["novel_id"]))
     by_number = {ch.chapter_number: ch for ch in chapters}
     runnable = {
@@ -92,7 +93,11 @@ def resolve_work_numbers(job: dict) -> list[int]:
             chosen = [number for number in parsed.filter_numbers(list(by_number)) if number in runnable]
     else:
         chosen = list(runnable)
-    return sorted(chosen)
+    return [by_number[number] for number in sorted(chosen)]
+
+
+def resolve_work_numbers(job: dict) -> list[int]:
+    return [chapter.chapter_number for chapter in resolve_work_chapters(job)]
 
 
 def run_job(job_id: int) -> None:
@@ -133,6 +138,14 @@ def run_job(job_id: int) -> None:
             f"engine={job['engine']} voice={job['voice']} rate={job['rate']} bgm={use_bgm} "
             f"chapters={len(numbers)}",
         )
+
+        def live_chapters() -> list[Chapter]:
+            """Đọc lại job mỗi vài giây để nhận phạm vi chương mới từ UI."""
+            current_job = fetch_job(job_id)
+            if not current_job or current_job["status"] != "running":
+                return []
+            return resolve_work_chapters(current_job)
+
         generate_mp3_for_novel(
             novel.id,
             novel.title,
@@ -141,6 +154,7 @@ def run_job(job_id: int) -> None:
             voice=str(job["voice"]),
             rate=str(job["rate"]),
             use_bgm=use_bgm,
+            chapter_supplier=live_chapters,
         )
         current = fetch_job(job_id)
         if not current or current["status"] != "running":

@@ -37,8 +37,9 @@ Crawl may call TTS when `run_tts=True`. Crawl job rules live in the `crawler-wor
 - MP3 generation honours `bgmEnabled` (from `tts_settings.json`; job snapshots it in `bgm_enabled`). When on and ffmpeg + BGM path exist, `_tts_chapter` mixes the BGM into the chapter MP3 before loudness norm and marks the chapter `has_bgm`; mixing failure keeps the voice file and leaves the flag false. When off, the MP3 is voice only. The player also layers a track from `worker/bgm/` beside the voice; the selector under the bottom bar defaults to the first library track unless the listener turned background music off, and it offers an explicit "Không nhạc nền" option. Drive upload mixes the chosen track into a temp copy.
 - Chapter carries `has_bgm` (`chapters.has_bgm`, API `hasBgm` on detail/list/neighbor) meaning the stored MP3 already has background music baked in. Player defaults BGM off for such chapters (per-track override, does not overwrite the listener's saved choice). TTS sets it from whether it mixed BGM; also settable via `set_chapter_has_bgm` in `worker/db.py` or `PUT /chapters/:id { hasBgm }`.
 - Stopping or interrupting resets processing chapters so a later run can resume (`reset_processing_tts_chapters`).
+- Phạm vi chương của job đang chạy sửa được tại chỗ (`PUT /tts/jobs/current/range`): worker đọc lại `scope`/`chapter_range` mỗi ~2s, thêm chương mới và bỏ chương chưa bắt đầu; chương đang tạo dở vẫn hoàn thành.
 
-API surface on `TtsController`: `getSettings`, `updateSettings`, `savedSample`, `sample`, `audioFile`, `preview`, `current`, `logs`, `start`, `stop`.
+API surface on `TtsController`: `getSettings`, `updateSettings`, `savedSample`, `sample`, `audioFile`, `preview`, `current`, `logs`, `start`, `stop`, `updateActiveRange`.
 
 ## Where to look
 
@@ -54,6 +55,7 @@ API surface on `TtsController`: `getSettings`, `updateSettings`, `savedSample`, 
 | ZeroTTS process | `worker/tts_zerotts.py` |
 | Engine warm process, idle TTL, fingerprint | `worker/engine_client.py`, `worker/tts_engine_server.py`, `worker/stop_engines.py` |
 | Chapter range parsing | `backend/src/tts/chapter-range.ts` and `worker/chapter_range.py` |
+| Đổi phạm vi job đang chạy | `TtsService.updateActiveRange`, `_generate_all_mp3` (`chapter_supplier`) |
 | Background music library | `backend/src/bgm/`, `worker/bgm_library.py`; playback in `AudioPlayerContext` |
 
 Tests matching `*.spec.ts` are excluded from the graph. Read those files directly when the change needs a test.
@@ -86,3 +88,4 @@ If the code and this file disagree, trust a fresh `get_code_snippet`, then fix t
 - 2026-10-21 — Offline engines now live in a detached broker (`tts_engine_server.py`) reused across jobs/previews/crawl; added `engineIdleMinutes` setting (0 = never) and `worker/stop_engines.py`.
 - 2026-10-21 — Default offline voice switched to the `Quỳnh Anh` preset (real-voice preset beats the edge-tts clone on WER/brightness); chunk gaps now follow boundary kind with jitter instead of a flat 350ms; preview/chapter `asyncio.Semaphore` moved inside the run loop for Python 3.8.
 - 2026-10-31 — Added `keepEngineWarm` (default false): engine offline tắt ngay khi xong job/preview qua `release_engines_if_not_kept`; server tự tắt sau 5 phút rảnh làm lưới an toàn. Bật mới giữ model ấm và dùng `engineIdleMinutes`.
+- 2026-11-07 — Sửa phạm vi chương của job đang chạy không cần dừng: `PUT /tts/jobs/current/range` (`updateActiveRange`), worker poll `chapter_supplier` mỗi ~2s để thêm chương và bỏ chương chưa bắt đầu.
