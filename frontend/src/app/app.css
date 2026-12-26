@@ -272,6 +272,10 @@ a {
     border-bottom: 2px dashed var(--sub-border) !important;
 }
 
+.chapter-playing-row > td {
+    background: var(--hover-accent-soft) !important;
+}
+
 @keyframes dot-pulse {
     0%,
     100% {

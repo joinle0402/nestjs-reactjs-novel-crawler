@@ -369,7 +369,10 @@ export function NovelListPage() {
                 const meta = [novel.author, hostOf(novel.url)].filter(Boolean).join(' · ');
                 return (
                     <div className="novel-cell">
-                        <Link className="novel-cell__title" to={`/novels/${novel.id}`}>
+                        <Link
+                            className="novel-cell__title"
+                            to={`/novels/${novel.id}`}
+                        >
                             {title}
                         </Link>
                         <span className="novel-cell__meta">{meta || 'Chưa có tác giả'}</span>

@@ -16,11 +16,13 @@ import {
     theme,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { CaretRightOutlined, CloudDownloadOutlined, CloudSyncOutlined, CloudUploadOutlined, DeleteOutlined, EditOutlined, PlusOutlined, SoundOutlined } from '@ant-design/icons';
+import { CaretRightOutlined, CloudDownloadOutlined, CloudSyncOutlined, CloudUploadOutlined, DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, SoundOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNovelQuery } from '@/features/novels/hooks/useNovelQuery.ts';
+import { getPlayback, type PlaybackState } from '@/features/novels/api/novelsApi.ts';
+import { getChapterByNumber } from '@/features/chapters/api/chaptersApi.ts';
 import { useNovelStatsQuery } from '@/features/novels/hooks/useNovelStatsQuery.ts';
 import { useOpenNovelFolderMutation } from '@/features/novels/hooks/useNovelMutations.ts';
 import { useChaptersQuery } from '@/features/chapters/hooks/useChaptersQuery.ts';
@@ -97,6 +99,16 @@ function baseName(filePath: string): string {
     return filePath.split(/[\\/]/).pop() ?? '';
 }
 
+function formatListenPosition(totalSeconds: number): string {
+    const seconds = Math.max(0, Math.round(totalSeconds));
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 export function NovelDetailPage() {
     const { token } = theme.useToken();
     const pillColors = PILL_COLORS(token.colorPrimary);
@@ -104,7 +116,7 @@ export function NovelDetailPage() {
     const novelId = parseRouteId(novelIdParam);
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
-    const { playChapter, track, status } = useAudioPlayer();
+    const { playChapter, resumeNovel, track, status } = useAudioPlayer();
     const [formOpen, setFormOpen] = useState(false);
     const [editing, setEditing] = useState<ChapterListItem | null>(null);
     const [selectedChapters, setSelectedChapters] = useState<Map<number, ChapterListItem>>(new Map());
@@ -223,6 +235,126 @@ export function NovelDetailPage() {
         setDriveRequest(null);
         selectionAnchorRef.current = null;
     }, [novelId]);
+
+    /** Modal chọn cách nghe khi mở truyện; `savedPlayback` là vị trí nghe đã lưu (nếu có). */
+    const [listenChoiceOpen, setListenChoiceOpen] = useState(false);
+    const [savedPlayback, setSavedPlayback] = useState<PlaybackState | null>(null);
+
+    /** URL lúc mới mở truyện: chỉ auto-focus chương khi chưa lọc/phân trang. */
+    const openingClean = () =>
+        !searchParams.get('focusChapterId') &&
+        !searchParams.get('page') &&
+        !searchParams.get('q') &&
+        !searchParams.get('crawlStatus') &&
+        !searchParams.get('ttsStatus') &&
+        !searchParams.get('onDrive');
+
+    const focusChapter = useEffectEvent((chapterId: number) => {
+        setSearchParams((prev) => {
+            if (prev.get('focusChapterId') === String(chapterId)) {
+                return prev;
+            }
+            const next = new URLSearchParams(prev);
+            next.set('focusChapterId', String(chapterId));
+            next.delete('page');
+            return next;
+        }, { replace: true });
+    });
+
+    /**
+     * Khi mở truyện: đang nghe truyện này thì giữ nguyên (trả về chương đang phát
+     * để focus); còn lại luôn mở modal chọn cách nghe, kèm vị trí đã lưu nếu có.
+     */
+    const prepareListenChoice = useEffectEvent(async (id: number) => {
+        if (track?.novelId === id) {
+            return track.chapterId;
+        }
+        try {
+            setSavedPlayback(await getPlayback(id));
+        } catch {
+            setSavedPlayback(null);
+        }
+        setListenChoiceOpen(true);
+        return null;
+    });
+
+    /** Đã chuẩn bị lựa chọn nghe cho truyện nào; tránh effect tự chạy lại mở lại modal. */
+    const listenPreparedRef = useRef<number | null>(null);
+
+    useEffect(() => {
+        if (!novelId || !novelQuery.data) {
+            return;
+        }
+        // Chạy đúng một lần cho mỗi truyện: deps có thể đổi identity khi re-render,
+        // nhưng thân effect không được setState lại (khi đó modal sẽ tự mở lại
+        // ngay sau khi người dùng đóng/chọn).
+        if (listenPreparedRef.current === novelId) {
+            return;
+        }
+        listenPreparedRef.current = novelId;
+
+        let cancelled = false;
+        void prepareListenChoice(novelId).then((playingChapterId) => {
+            if (cancelled || playingChapterId == null || !openingClean()) {
+                return;
+            }
+            focusChapter(playingChapterId);
+        });
+
+        return () => {
+            cancelled = true;
+        };
+        // Snapshot URL at the moment this novel opens; paging/filters must not re-open the choice.
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- novelId is the open key
+    }, [novelId, novelQuery.data?.id, novelQuery.data?.title]);
+
+    const closeListenChoice = () => setListenChoiceOpen(false);
+
+    /** Lựa chọn 1: nghe tiếp từ vị trí đã lưu (resumeLastListen). */
+    const handleResumeListen = async () => {
+        if (!novelId || !novelQuery.data || !savedPlayback) {
+            return;
+        }
+        setListenChoiceOpen(false);
+        const resumed = await resumeNovel(novelId, novelQuery.data.title);
+        if (resumed && openingClean()) {
+            focusChapter(resumed.chapterId);
+        }
+    };
+
+    /** Lựa chọn 2: không resume vị trí đã lưu, nghe từ đầu chương 1. */
+    const handleListenFromStart = async () => {
+        if (!novelId || !novelQuery.data) {
+            return;
+        }
+        setListenChoiceOpen(false);
+        try {
+            const chapter = await getChapterByNumber(novelId, 1);
+            if (!chapter.hasMp3) {
+                message.warning('Chương 1 chưa có file nghe, hãy chạy TTS trước.');
+                return;
+            }
+            await playChapter({
+                novelId,
+                novelTitle: novelQuery.data.title,
+                chapterId: chapter.id,
+                resumePositionSec: 0,
+            });
+            if (openingClean()) {
+                focusChapter(chapter.id);
+            }
+        } catch {
+            message.error('Không mở được chương 1 để nghe từ đầu.');
+        }
+    };
+
+    useEffect(() => {
+        if (focusChapterId == null) {
+            return;
+        }
+        const row = document.querySelector(`[data-row-key="${focusChapterId}"]`);
+        row?.scrollIntoView({ block: 'nearest' });
+    }, [focusChapterId, chaptersQuery.data?.meta.page]);
 
     useEffect(() => {
         const trimmed = titleQuery.trim();
@@ -736,11 +868,19 @@ export function NovelDetailPage() {
                             columns={columns}
                             dataSource={chaptersQuery.data?.data}
                             loading={chaptersQuery.isFetching}
-                            rowClassName={(chapter) =>
-                                boundaryNumber != null && chapter.chapterNumber === boundaryNumber
-                                    ? 'chapter-boundary-row'
-                                    : ''
-                            }
+                            rowClassName={(chapter) => {
+                                const classes: string[] = [];
+                                if (boundaryNumber != null && chapter.chapterNumber === boundaryNumber) {
+                                    classes.push('chapter-boundary-row');
+                                }
+                                if (
+                                    (track?.novelId === novelId && track.chapterId === chapter.id) ||
+                                    (focusChapterId != null && chapter.id === focusChapterId)
+                                ) {
+                                    classes.push('chapter-playing-row');
+                                }
+                                return classes.join(' ');
+                            }}
                             rowSelection={{
                                 selectedRowKeys: [...selectedChapters.keys()],
                                 preserveSelectedRowKeys: true,
@@ -812,6 +952,45 @@ export function NovelDetailPage() {
                     </div>
                 )}
             </Card>
+
+            <Modal
+                open={listenChoiceOpen}
+                title="Chọn cách nghe truyện này"
+                onCancel={closeListenChoice}
+                footer={null}
+                width={440}
+            >
+                {savedPlayback ? (
+                    <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+                        Lần trước bạn nghe đến chương {savedPlayback.chapterNumber} (dừng ở{' '}
+                        {formatListenPosition(savedPlayback.positionSec)}). Bạn muốn bắt đầu như thế nào?
+                    </Typography.Paragraph>
+                ) : (
+                    <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+                        Truyện này chưa có vị trí nghe đã lưu. Bạn muốn bắt đầu như thế nào?
+                    </Typography.Paragraph>
+                )}
+                <Space direction="vertical" style={{ width: '100%' }} size={8}>
+                    {savedPlayback ? (
+                        <Button block type="primary" icon={<SoundOutlined />} onClick={() => void handleResumeListen()}>
+                            Nghe tiếp từ chỗ dừng (chương {savedPlayback.chapterNumber})
+                        </Button>
+                    ) : null}
+                    <Button
+                        block
+                        type={savedPlayback ? 'default' : 'primary'}
+                        icon={<CaretRightOutlined />}
+                        onClick={() => void handleListenFromStart()}
+                    >
+                        Nghe từ đầu (chương 1)
+                    </Button>
+                    {track && track.novelId !== novelId ? (
+                        <Button block icon={<EyeOutlined />} onClick={closeListenChoice}>
+                            Chỉ xem truyện này, vẫn nghe bản đang phát
+                        </Button>
+                    ) : null}
+                </Space>
+            </Modal>
 
             <TtsRunModal
                 key={runRequest ? `${runRequest.scope}:${runRequest.chapterRange}` : 'tts-run'}

@@ -32,7 +32,7 @@ type AudioPlayerContextValue = {
         chapterId: number;
         resumePositionSec?: number;
     }) => Promise<void>;
-    resumeNovel: (novelId: number, novelTitle: string) => Promise<void>;
+    resumeNovel: (novelId: number, novelTitle: string) => Promise<PlayableTrack | null>;
     togglePlay: () => void;
     pause: () => void;
     seek: (seconds: number) => void;
@@ -121,6 +121,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const bgmOverrideRef = useRef<string | null | undefined>(undefined);
     const lastSavedAtRef = useRef(0);
     const pendingResumeRef = useRef<number | null>(null);
+    const resumeInflightRef = useRef<{ novelId: number; promise: Promise<PlayableTrack | null> } | null>(null);
     const syncBgmRef = useRef<(playing: boolean) => void>(() => undefined);
 
     const [track, setTrack] = useState<PlayableTrack | null>(null);
@@ -394,20 +395,42 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     };
 
     const resumeNovel: AudioPlayerContextValue['resumeNovel'] = async (novelId, novelTitle) => {
-        setStatus('loading');
-        setErrorMessage(null);
-        try {
-            const playback = await getPlayback(novelId);
-            if (!playback) {
-                setStatus('idle');
-                setErrorMessage('Chưa có vị trí nghe đã lưu.');
-                return;
+        const inflight = resumeInflightRef.current;
+        if (inflight?.novelId === novelId) {
+            return inflight.promise;
+        }
+
+        const promise = (async (): Promise<PlayableTrack | null> => {
+            try {
+                const current = trackRef.current;
+                if (current?.novelId === novelId) {
+                    return current;
+                }
+                const playback = await getPlayback(novelId);
+                if (!playback) {
+                    return null;
+                }
+                const stillCurrent = trackRef.current;
+                if (stillCurrent?.novelId === novelId && stillCurrent.chapterNumber === playback.chapterNumber) {
+                    return stillCurrent;
+                }
+                const chapter = await getChapterByNumber(novelId, playback.chapterNumber);
+                await loadAndPlay(novelTitle, chapter, playback.positionSec);
+                return toTrack(novelTitle, chapter);
+            } catch {
+                setStatus('error');
+                setErrorMessage('Không tiếp tục nghe được từ vị trí đã lưu.');
+                return null;
             }
-            const chapter = await getChapterByNumber(novelId, playback.chapterNumber);
-            await loadAndPlay(novelTitle, chapter, playback.positionSec);
-        } catch {
-            setStatus('error');
-            setErrorMessage('Không tiếp tục nghe được từ vị trí đã lưu.');
+        })();
+
+        resumeInflightRef.current = { novelId, promise };
+        try {
+            return await promise;
+        } finally {
+            if (resumeInflightRef.current?.promise === promise) {
+                resumeInflightRef.current = null;
+            }
         }
     };
 
