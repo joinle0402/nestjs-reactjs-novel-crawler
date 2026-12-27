@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Not, Repository } from 'typeorm';
 import type { Response } from 'express';
@@ -18,11 +18,13 @@ import type { CrawlPreviewResponse } from '../crawl/dtos/responses/crawl.respons
 import { detectSourceKind } from '../crawl/novel-url';
 import { isRemoteCover, removeStoredCover, resolveStoredCover, saveUploadedCover, type UploadedCover } from './novel-cover';
 import { JobStatus } from '../common/enums/job-status.enum';
-import { openFolderInExplorer, resolveNovelMp3Folder } from './novel-folder';
+import { openFolderInExplorer, removeNovelMp3Folder, resolveNovelMp3Folder } from './novel-folder';
 import { NovelFolderResponse } from './dtos/responses/novel-folder.response';
 
 @Injectable()
 export class NovelsService {
+    private readonly logger = new Logger(NovelsService.name);
+
     constructor(
         @InjectRepository(Novel)
         private readonly novelsRepository: Repository<Novel>,
@@ -186,8 +188,21 @@ export class NovelsService {
 
     async delete(id: number): Promise<void> {
         const model = await this.findOne(id);
+        const chapters = await this.chaptersRepository.find({
+            where: { novelId: id, mp3Path: Not(IsNull()) },
+            select: { mp3Path: true },
+        });
         await this.novelsRepository.remove(model);
         await removeStoredCover(model.coverImage);
+        try {
+            removeNovelMp3Folder(
+                model.title,
+                chapters.map((chapter) => chapter.mp3Path),
+            );
+        } catch (error) {
+            // Xoá file lỗi (file đang mở, quyền...) không được làm hỏng thao tác xoá truyện trong DB.
+            this.logger.warn(`Không xoá được thư mục MP3 của truyện ${id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
     }
 
     async getStats(id: number): Promise<NovelStatsResponse> {

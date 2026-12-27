@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { existsSync, mkdirSync, statSync } from 'fs';
+import { existsSync, lstatSync, mkdirSync, rmSync, statSync } from 'fs';
 import path from 'path';
 import { resolveWorkerDir } from '../tts/tts-settings.service';
 
@@ -61,6 +61,86 @@ export function resolveNovelMp3Folder(novelTitle: string, mp3Paths: Array<string
     }
 
     return { path: root, found: false };
+}
+
+/** Chuẩn hóa đường dẫn `mp3_path` (tuyệt đối hoặc tương đối theo worker dir) thành tuyệt đối. */
+function resolveMp3Path(mp3Path: string): string {
+    const trimmed = mp3Path.trim();
+    return path.resolve(path.isAbsolute(trimmed) ? trimmed : path.resolve(resolveWorkerDir(), trimmed));
+}
+
+function isRealDirectory(candidate: string): boolean {
+    try {
+        const stat = lstatSync(candidate);
+        return stat.isDirectory() && !stat.isSymbolicLink();
+    } catch {
+        return false;
+    }
+}
+
+function isRealFile(candidate: string): boolean {
+    try {
+        const stat = lstatSync(candidate);
+        return stat.isFile() && !stat.isSymbolicLink();
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Xoá file MP3 của một chương khi xoá chương.
+ * Chỉ xoá file nằm trong thư mục gốc MP3 của worker, bỏ qua đường dẫn lạ hoặc file không tồn tại.
+ * Trả về `true` nếu đã xoá file.
+ */
+export function removeChapterMp3File(mp3Path: string | null | undefined, root = mp3RootDir()): boolean {
+    const trimmed = mp3Path?.trim();
+    if (!trimmed) {
+        return false;
+    }
+    const rootAbs = path.resolve(root);
+    const absolute = resolveMp3Path(trimmed);
+    if (absolute === rootAbs || !isInside(rootAbs, absolute) || !isRealFile(absolute)) {
+        return false;
+    }
+    rmSync(absolute, { force: true });
+    return true;
+}
+
+/**
+ * Xoá toàn bộ thư mục MP3 của một truyện khi xoá truyện.
+ * Gom các thư mục từ `mp3_path` của các chương (chịu được việc truyện từng đổi tên)
+ * và thư mục đoán theo tên truyện; chỉ xoá thư mục con thật nằm trong thư mục gốc MP3.
+ * Trả về danh sách thư mục đã xoá.
+ */
+export function removeNovelMp3Folder(novelTitle: string, mp3Paths: Array<string | null | undefined>, root = mp3RootDir()): string[] {
+    const rootAbs = path.resolve(root);
+    if (!existsSync(rootAbs)) {
+        return [];
+    }
+
+    const folders = new Set<string>();
+    for (const mp3Path of mp3Paths) {
+        const trimmed = mp3Path?.trim();
+        if (!trimmed) {
+            continue;
+        }
+        const folder = path.dirname(resolveMp3Path(trimmed));
+        if (folder !== rootAbs && isInside(rootAbs, folder) && isRealDirectory(folder)) {
+            folders.add(folder);
+        }
+    }
+
+    const byTitle = path.resolve(rootAbs, safeFolderName(novelTitle));
+    if (byTitle !== rootAbs && isInside(rootAbs, byTitle) && isRealDirectory(byTitle)) {
+        folders.add(byTitle);
+    }
+
+    const removed: string[] = [];
+    for (const folder of folders) {
+        rmSync(folder, { recursive: true, force: true });
+        removed.push(folder);
+    }
+    return removed;
 }
 
 /**

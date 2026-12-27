@@ -1,9 +1,10 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { Chapter } from './chapters.entity';
 import { LessThan, MoreThan, Not, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { NovelsService } from 'src/novels/novels.service';
 import { DriveService } from 'src/drive/drive.service';
+import { removeChapterMp3File } from 'src/novels/novel-folder';
 import { throwIf, throwUnless } from 'src/common/utils/throw-if';
 import { JobStatus } from 'src/common/enums/job-status.enum';
 import { ListChaptersQuery } from './dtos/requests/list-chapters.query';
@@ -30,6 +31,8 @@ export type ChapterListItem = {
 
 @Injectable()
 export class ChaptersService {
+    private readonly logger = new Logger(ChaptersService.name);
+
     constructor(
         @InjectRepository(Chapter)
         private readonly chaptersRepository: Repository<Chapter>,
@@ -233,6 +236,12 @@ export class ChaptersService {
         const model = await this.chaptersRepository.findOne({ where: { id } });
         throwUnless(model, `Không tìm thấy chương với id ${id}`, HttpStatus.NOT_FOUND);
         await this.chaptersRepository.remove(model);
+        try {
+            removeChapterMp3File(model.mp3Path);
+        } catch (error) {
+            // Xoá file lỗi (file đang mở, quyền...) không được làm hỏng thao tác xoá chương trong DB.
+            this.logger.warn(`Không xoá được file MP3 của chương ${id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
     }
 
     private async assertSiteIdAvailable(novelId: number, chapterSiteId: string, excludeId?: number): Promise<void> {
