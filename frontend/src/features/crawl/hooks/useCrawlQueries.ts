@@ -96,7 +96,10 @@ export function useCrawlJobWatch() {
 
 export function useCrawlLookupQuery(url: string) {
     const trimmed = url.trim();
-    const isSupportedUrl = /sangtacviet\.com\/truyen\//.test(trimmed) || /wikicv\.(?:org|net)\/truyen\//.test(trimmed);
+    const isSupportedUrl =
+        /sangtacviet\.com\/truyen\//.test(trimmed) ||
+        /wikicv\.(?:org|net)\/truyen\//.test(trimmed) ||
+        /xtruyen\.vn\/truyen\//.test(trimmed);
     return useQuery({
         queryKey: crawlKeys.lookup(trimmed),
         queryFn: () => lookupCrawlUrl(trimmed),

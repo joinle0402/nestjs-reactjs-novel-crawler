@@ -24,6 +24,7 @@ STATUS_SKIPPED = "skipped"
 
 SOURCE_SANGTACVIET = "sangtacviet"
 SOURCE_WIKICV = "wikicv"
+SOURCE_XTRUYEN = "xtruyen"
 
 Row = Dict[str, Any]
 

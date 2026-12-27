@@ -18,7 +18,7 @@ type FormValues = {
     chapterRange?: string;
 };
 
-const URL_PLACEHOLDER = 'https://sangtacviet.com/truyen/... hoặc https://wikicv.org/truyen/...';
+const URL_PLACEHOLDER = 'https://sangtacviet.com/truyen/... hoặc https://wikicv.org/truyen/... hoặc https://xtruyen.vn/truyen/...';
 
 type CrawlTaskDrawerProps = {
     draft: CrawlTaskDraft | null;

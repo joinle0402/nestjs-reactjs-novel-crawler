@@ -1,16 +1,18 @@
 import { axiosClient } from '@/shared/api/axiosClient.ts';
 import type { JobStatus } from '@/shared/types/jobStatus.ts';
 
-export type ChapterSource = 'sangtacviet' | 'wikicv';
+export type ChapterSource = 'sangtacviet' | 'wikicv' | 'xtruyen';
 
 export const CHAPTER_SOURCE_LABEL: Record<ChapterSource, string> = {
     sangtacviet: 'SangTacViet',
     wikicv: 'WikiCV',
+    xtruyen: 'XTruyen',
 };
 
 export const CHAPTER_SOURCE_COLOR: Record<ChapterSource, string> = {
     sangtacviet: 'geekblue',
     wikicv: 'green',
+    xtruyen: 'orange',
 };
 
 export function chapterSourceLabel(source: string): string {

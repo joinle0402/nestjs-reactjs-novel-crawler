@@ -11,7 +11,7 @@ export type NovelMetadata = {
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
-const COVER_PLACEHOLDERS = ['bookcover256.jpg', 'default-cover.jpg'];
+const COVER_PLACEHOLDERS = ['bookcover256.jpg', 'default-cover.jpg', 'xtruyendefault.png'];
 
 /**
  * Đọc metadata truyện bằng HTTP thường (không mở trình duyệt).
@@ -24,20 +24,25 @@ export async function fetchNovelMetadata(novelUrl: string): Promise<NovelMetadat
 
 export function parseNovelMetadata(html: string, novelUrl: string): NovelMetadata {
     const meta = readMetaTags(html);
-    const isWikicv = detectSourceKind(novelUrl) === 'wikicv';
+    const kind = detectSourceKind(novelUrl);
+    const isWikicv = kind === 'wikicv';
+    const isXtruyen = kind === 'xtruyen';
 
-    const title = cleanLine(
-        (isWikicv ? wikicvTitle(html) : sangtacvietTitle(html)) || meta.get('og:title') || meta.get('og:novel:book_name') || '',
-    );
+    const pageTitle = isWikicv ? wikicvTitle(html) : isXtruyen ? xtruyenTitle(html) : sangtacvietTitle(html);
+    const title = cleanLine(pageTitle || meta.get('og:title') || meta.get('og:novel:book_name') || '');
     if (!title) {
         throw new BadGatewayException('Không đọc được tên truyện từ trang nguồn.');
     }
 
-    const author = cleanLine((isWikicv ? wikicvAuthor(html) : '') || meta.get('og:novel:author') || '');
+    const pageAuthor = isWikicv ? wikicvAuthor(html) : isXtruyen ? xtruyenAuthor(html) : '';
+    const author = cleanLine(pageAuthor || meta.get('og:novel:author') || '');
     const summary = isWikicv
         ? wikicvSummary(html)
-        : sangtacvietSummary(html) || cleanLine(meta.get('og:description') || '');
-    const cover = resolveCover((isWikicv ? wikicvCover(html) : '') || meta.get('og:image') || meta.get('thumbnail') || '', novelUrl);
+        : isXtruyen
+          ? xtruyenSummary(html)
+          : sangtacvietSummary(html) || cleanLine(meta.get('og:description') || '');
+    const pageCover = isWikicv ? wikicvCover(html) : isXtruyen ? xtruyenCover(html) : '';
+    const cover = resolveCover(pageCover || meta.get('og:image') || meta.get('thumbnail') || '', novelUrl);
 
     return { url: novelUrl, title, author, summary, cover };
 }
@@ -104,6 +109,26 @@ function wikicvSummary(html: string): string {
 
 function wikicvCover(html: string): string {
     return extractHtml(html, /<div\b[^>]*class="[^"]*\bcover-wrapper\b[^"]*"[^>]*>[\s\S]*?<img\b[^>]*src="([^"]+)"/i);
+}
+
+function xtruyenTitle(html: string): string {
+    return htmlToText(extractHtml(html, /<h1\b[^>]*class="[^"]*\bxt-story-title\b[^"]*"[^>]*>([\s\S]*?)<\/h1>/i));
+}
+
+function xtruyenAuthor(html: string): string {
+    const row = extractHtml(
+        html,
+        /<span\b[^>]*class="[^"]*\bxt-meta-label\b[^"]*"[^>]*>\s*Tác giả\s*<\/span>[\s\S]*?<a\b[^>]*>([\s\S]*?)<\/a>/i,
+    );
+    return row || extractHtml(html, /<a\b[^>]*href="\/tacgia\/[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+}
+
+function xtruyenSummary(html: string): string {
+    return htmlToText(extractHtml(html, /<div\b[^>]*id="xtSynopsisBody"[^>]*>([\s\S]*?)<\/div>/i));
+}
+
+function xtruyenCover(html: string): string {
+    return extractHtml(html, /<div\b[^>]*class="[^"]*\bxt-cover-box\b[^"]*"[^>]*>[\s\S]*?<img\b[^>]*src="([^"]+)"/i);
 }
 
 function extractHtml(html: string, pattern: RegExp): string {

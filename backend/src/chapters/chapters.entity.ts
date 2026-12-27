@@ -2,7 +2,7 @@ import { JobStatus } from 'src/common/enums/job-status.enum';
 import { Novel } from 'src/novels/entities/novel.entity';
 import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, Unique, UpdateDateColumn } from 'typeorm';
 
-export const CHAPTER_SOURCES = ['sangtacviet', 'wikicv'] as const;
+export const CHAPTER_SOURCES = ['sangtacviet', 'wikicv', 'xtruyen'] as const;
 export type ChapterSource = (typeof CHAPTER_SOURCES)[number];
 
 @Entity('chapters')

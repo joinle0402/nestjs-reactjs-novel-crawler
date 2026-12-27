@@ -48,6 +48,13 @@ WIKICV_DELAY_BETWEEN_CHAPTERS_MIN = 2
 WIKICV_DELAY_BETWEEN_CHAPTERS_MAX = 5
 WIKICV_CRAWL_BATCH_EVERY = 20
 WIKICV_CRAWL_BATCH_PAUSE_SEC = 60  # 1 phút
+# Riêng xtruyen.vn (HTTP, không mở browser, nội dung server-rendered + giải mã
+# zlib nhanh) — vẫn có rate-limit 429 khi dồn nhiều request nên nghỉ ngắn nhưng
+# đủ giãn (nhanh hơn hẳn sangtacviet 10-20s/chương).
+XTRUYEN_DELAY_BETWEEN_CHAPTERS_MIN = 2
+XTRUYEN_DELAY_BETWEEN_CHAPTERS_MAX = 3
+XTRUYEN_CRAWL_BATCH_EVERY = 50
+XTRUYEN_CRAWL_BATCH_PAUSE_SEC = 60
 # Chờ trước khi thử lại sau 403 (ban tạm có thể vài phút–vài giờ)
 CRAWL_403_COOLDOWN_SEC = 300  # 5 phút
 # True = luôn mở trang danh sách truyện trước; False = bỏ qua nếu DB đã có list chương

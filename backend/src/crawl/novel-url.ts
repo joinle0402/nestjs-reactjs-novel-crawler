@@ -9,9 +9,10 @@ const NOVEL_URL = /^https?:\/\/[^/]+\/truyen\/[^/]+\/[^/]+\/\d+\/$/;
 const NOVEL_SOURCE = /^https?:\/\/[^/]+\/truyen\/([^/]+)\/[^/]+\/(\d+)\/?/;
 
 /** Nguồn truyện được hỗ trợ. */
-export type NovelSourceKind = 'sangtacviet' | 'wikicv';
+export type NovelSourceKind = 'sangtacviet' | 'wikicv' | 'xtruyen';
 
 const WIKICV_NOVEL_URL = /^https?:\/\/(?:[^/]*\.)?wikicv\.(?:org|net)\/truyen\/[^/?#]+\/?$/i;
+const XTRUYEN_NOVEL_URL = /^https?:\/\/(?:[^/]*\.)?xtruyen\.vn\/truyen\/[^/?#]+\/?$/i;
 
 export type NovelSource = {
     /** Nguồn truyện (h) trên sangtacviet, ví dụ `qimao`. */
@@ -21,7 +22,14 @@ export type NovelSource = {
 };
 
 export function detectSourceKind(url: string): NovelSourceKind {
-    return WIKICV_NOVEL_URL.test(url.trim()) ? 'wikicv' : 'sangtacviet';
+    const trimmed = url.trim();
+    if (WIKICV_NOVEL_URL.test(trimmed)) {
+        return 'wikicv';
+    }
+    if (XTRUYEN_NOVEL_URL.test(trimmed)) {
+        return 'xtruyen';
+    }
+    return 'sangtacviet';
 }
 
 export function parseNovelSource(url: string): NovelSource {
@@ -43,8 +51,13 @@ export function normalizeNovelUrl(url: string): string {
         return withoutFragment.replace(/\/+$/, '');
     }
     const withSlash = withoutFragment.endsWith('/') ? withoutFragment : `${withoutFragment}/`;
+    if (XTRUYEN_NOVEL_URL.test(withSlash)) {
+        return withSlash;
+    }
     if (!withSlash.includes('sangtacviet.com') || !NOVEL_URL.test(withSlash)) {
-        throw new NovelUrlError('URL phải là https://sangtacviet.com/truyen/{nguồn}/{id}/ hoặc https://wikicv.org/truyen/{slug}');
+        throw new NovelUrlError(
+            'URL phải là https://sangtacviet.com/truyen/{nguồn}/{id}/, https://wikicv.org/truyen/{slug} hoặc https://xtruyen.vn/truyen/{slug}/',
+        );
     }
     return withSlash;
 }

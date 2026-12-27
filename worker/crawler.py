@@ -58,6 +58,10 @@ from config import (
     WIKICV_CRAWL_BATCH_PAUSE_SEC,
     WIKICV_DELAY_BETWEEN_CHAPTERS_MAX,
     WIKICV_DELAY_BETWEEN_CHAPTERS_MIN,
+    XTRUYEN_CRAWL_BATCH_EVERY,
+    XTRUYEN_CRAWL_BATCH_PAUSE_SEC,
+    XTRUYEN_DELAY_BETWEEN_CHAPTERS_MAX,
+    XTRUYEN_DELAY_BETWEEN_CHAPTERS_MIN,
 )
 from db import (
     STATUS_COMPLETED,
@@ -74,7 +78,7 @@ from db import (
     upsert_chapter,
     upsert_novel,
 )
-from sources import ChapterInfo, NovelSource, SourceError, create_source, is_wikicv
+from sources import ChapterInfo, NovelSource, SourceError, create_source, is_wikicv, is_xtruyen
 from tts import generate_mp3_for_novel
 
 
@@ -103,6 +107,8 @@ def _normalize_novel_url(url: str) -> str:
         return url
     if is_wikicv(url):
         return url.rstrip("/")
+    if is_xtruyen(url):
+        return url.rstrip("/") + "/"
     if not url.endswith("/"):
         url += "/"
     return url
@@ -417,6 +423,13 @@ def _rest_settings(source: str | None) -> tuple[float, float, int, float]:
             WIKICV_DELAY_BETWEEN_CHAPTERS_MAX,
             WIKICV_CRAWL_BATCH_EVERY,
             WIKICV_CRAWL_BATCH_PAUSE_SEC,
+        )
+    if source == "xtruyen":
+        return (
+            XTRUYEN_DELAY_BETWEEN_CHAPTERS_MIN,
+            XTRUYEN_DELAY_BETWEEN_CHAPTERS_MAX,
+            XTRUYEN_CRAWL_BATCH_EVERY,
+            XTRUYEN_CRAWL_BATCH_PAUSE_SEC,
         )
     return (
         DELAY_BETWEEN_CHAPTERS_MIN,
