@@ -5,6 +5,7 @@ import path from 'path';
 import type { Request, Response } from 'express';
 import { throwUnless } from 'src/common/utils/throw-if';
 import { streamAudioFile } from './stream-audio-file';
+import { streamGrowingAudioFile } from './stream-growing-audio-file';
 
 @Injectable()
 export class AudiosService {
@@ -37,5 +38,13 @@ export class AudiosService {
 
     streamFile(absolutePath: string, req: Request, res: Response, contentType = 'audio/mpeg'): Promise<void> {
         return streamAudioFile(absolutePath, req, res, contentType);
+    }
+
+    streamGrowingFile(
+        absolutePath: string,
+        res: Response,
+        shouldEnd: () => Promise<boolean>,
+    ): Promise<void> {
+        return streamGrowingAudioFile(absolutePath, res, shouldEnd);
     }
 }

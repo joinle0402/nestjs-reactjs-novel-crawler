@@ -34,6 +34,7 @@ export type ChapterListItem = {
     ttsStatus: JobStatus;
     mp3Path: string | null;
     hasMp3: boolean;
+    hasPartialMp3: boolean;
     hasBgm: boolean;
     ttsCharsTotal: number;
     ttsCharsDone: number;
@@ -44,6 +45,7 @@ export type ChapterNeighbor = {
     chapterNumber: number;
     title: string;
     hasMp3: boolean;
+    hasPartialMp3: boolean;
     hasBgm: boolean;
 };
 
@@ -57,6 +59,7 @@ export type ChapterDetail = {
     source: ChapterSource;
     mp3Path: string | null;
     hasMp3: boolean;
+    hasPartialMp3: boolean;
     hasBgm: boolean;
     crawledAt: string;
     crawlStatus: JobStatus;
@@ -128,4 +131,10 @@ export const deleteChapter = (id: number) => axiosClient.delete<void>(`/chapters
 export function getChapterAudioUrl(chapterId: number): string {
     const base = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api/v1';
     return `${base.replace(/\/$/, '')}/audios/chapters/${chapterId}`;
+}
+
+/** URL stream MP3 đang TTS (file partial lớn dần); fallback file final nếu đã xong. */
+export function getChapterLiveAudioUrl(chapterId: number): string {
+    const base = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api/v1';
+    return `${base.replace(/\/$/, '')}/audios/chapters/${chapterId}/live`;
 }

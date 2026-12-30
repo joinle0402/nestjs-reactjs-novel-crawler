@@ -47,6 +47,7 @@ class Chapter:
     title: str
     content: str
     mp3_path: str | None
+    partial_mp3_path: str | None = None
     crawl_status: str = STATUS_PENDING
     tts_status: str = STATUS_PENDING
     tts_chars_total: int = 0
@@ -260,6 +261,7 @@ def init_db() -> None:
                 title VARCHAR(500) NOT NULL,
                 content LONGTEXT NULL,
                 mp3_path VARCHAR(2048) NULL,
+                partial_mp3_path VARCHAR(2048) NULL,
                 has_bgm TINYINT(1) NOT NULL DEFAULT 0,
                 crawled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 crawl_status VARCHAR(20) NOT NULL DEFAULT 'pending',
@@ -288,6 +290,8 @@ def init_db() -> None:
 
         if not _column_exists(conn, "chapters", "mp3_path"):
             conn.execute("ALTER TABLE chapters ADD COLUMN mp3_path VARCHAR(2048) NULL")
+        if not _column_exists(conn, "chapters", "partial_mp3_path"):
+            conn.execute("ALTER TABLE chapters ADD COLUMN partial_mp3_path VARCHAR(2048) NULL")
         if not _column_exists(conn, "chapters", "has_bgm"):
             conn.execute(
                 "ALTER TABLE chapters ADD COLUMN has_bgm TINYINT(1) NOT NULL DEFAULT 0"
@@ -394,10 +398,30 @@ def update_chapter_mp3(chapter_id: int, mp3_path: str, has_bgm: bool = False) ->
             UPDATE chapters
             SET mp3_path=?, tts_status=?,
                 tts_chars_done=tts_chars_total,
-                has_bgm=?
+                has_bgm=?, partial_mp3_path=NULL
             WHERE id=?
             """,
             (mp3_path, STATUS_COMPLETED, 1 if has_bgm else 0, chapter_id),
+        )
+
+
+def set_chapter_partial_mp3(
+    chapter_id: int, partial_mp3_path: str, has_bgm: bool = False
+) -> None:
+    """Công bố file MP3 tạm (đủ tỉ lệ nghe sớm) để backend stream dần."""
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE chapters SET partial_mp3_path=?, has_bgm=? WHERE id=?",
+            (partial_mp3_path, 1 if has_bgm else 0, chapter_id),
+        )
+
+
+def clear_chapter_partial_mp3(chapter_id: int) -> None:
+    """Bỏ file MP3 tạm (dừng/lỗi) để player không phát bản dở dang."""
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE chapters SET partial_mp3_path=NULL, has_bgm=0 WHERE id=?",
+            (chapter_id,),
         )
 
 
@@ -416,7 +440,8 @@ def start_tts_chapter(chapter_id: int, chars_total: int) -> None:
         conn.execute(
             """
             UPDATE chapters
-            SET tts_status=?, tts_chars_total=?, tts_chars_done=0
+            SET tts_status=?, tts_chars_total=?, tts_chars_done=0,
+                partial_mp3_path=NULL, has_bgm=0
             WHERE id=?
             """,
             (STATUS_PROCESSING, chars_total, chapter_id),
@@ -445,7 +470,8 @@ def reset_processing_tts_chapters(novel_id: int) -> None:
         conn.execute(
             """
             UPDATE chapters
-            SET tts_status=?, tts_chars_done=0, tts_chars_total=0
+            SET tts_status=?, tts_chars_done=0, tts_chars_total=0,
+                partial_mp3_path=NULL, has_bgm=0
             WHERE novel_id=? AND tts_status=?
             """,
             (STATUS_PENDING, novel_id, STATUS_PROCESSING),
@@ -609,6 +635,7 @@ def _row_to_chapter(row: Row) -> Chapter:
         title=row["title"],
         content=row["content"] or "",
         mp3_path=row["mp3_path"],
+        partial_mp3_path=row.get("partial_mp3_path"),
         crawl_status=row["crawl_status"] or STATUS_PENDING,
         tts_status=row["tts_status"] or STATUS_PENDING,
         tts_chars_total=int(row["tts_chars_total"] or 0),
@@ -623,7 +650,7 @@ def get_chapters_for_novel(novel_id: int) -> list[Chapter]:
         rows = conn.execute(
             """
             SELECT id, novel_id, chapter_site_id, chapter_number, title, content,
-                   mp3_path, crawl_status, tts_status,
+                   mp3_path, partial_mp3_path, crawl_status, tts_status,
                    tts_chars_total, tts_chars_done, has_bgm, source
             FROM chapters
             WHERE novel_id = ?

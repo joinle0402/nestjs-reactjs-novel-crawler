@@ -16,6 +16,9 @@ export class ChapterNeighbor {
     @ApiProperty({ description: 'Chapter kế bên đã có mp3_path' })
     hasMp3!: boolean;
 
+    @ApiProperty({ description: 'Chapter kế bên đang có MP3 tạm nghe sớm' })
+    hasPartialMp3!: boolean;
+
     @ApiProperty({ description: 'MP3 của chapter kế bên đã trộn sẵn nhạc nền' })
     hasBgm!: boolean;
 }
@@ -47,6 +50,9 @@ export class ChapterDetailResponse {
 
     @ApiProperty()
     hasMp3!: boolean;
+
+    @ApiProperty({ description: 'Đang TTS nhưng đã đủ phần đầu để nghe sớm' })
+    hasPartialMp3!: boolean;
 
     @ApiProperty({ description: 'MP3 của chapter đã trộn sẵn nhạc nền' })
     hasBgm!: boolean;

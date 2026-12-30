@@ -79,6 +79,7 @@ export function useTtsJobWatch() {
             message.success('Đã tạo audio xong');
         }
         void queryClient.invalidateQueries({ queryKey: chapterKeys.lists() });
+        void queryClient.invalidateQueries({ queryKey: chapterKeys.details() });
         void queryClient.invalidateQueries({ queryKey: novelKeys.all });
         void queryClient.invalidateQueries({ queryKey: ttsKeys.previews });
     }, [query.data, queryClient]);
@@ -131,6 +132,7 @@ export function useStopTtsJobMutation() {
         onSuccess: (job) => {
             queryClient.setQueryData(ttsKeys.current, job);
             void queryClient.invalidateQueries({ queryKey: chapterKeys.lists() });
+            void queryClient.invalidateQueries({ queryKey: chapterKeys.details() });
             void queryClient.invalidateQueries({ queryKey: novelKeys.all });
             void queryClient.invalidateQueries({ queryKey: ttsKeys.previews });
         },

@@ -3,6 +3,8 @@ import { CaretRightOutlined, LeftOutlined, RightOutlined } from '@ant-design/ico
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useChapterQuery } from '@/features/chapters/hooks/useChapterQuery.ts';
 import { useNovelQuery } from '@/features/novels/hooks/useNovelQuery.ts';
+import { useCurrentTtsJobQuery } from '@/features/tts/hooks/useTtsQueries.ts';
+import { isActiveTtsJob } from '@/features/tts/api/ttsApi.ts';
 import { JobStatusTag } from '@/shared/ui/JobStatusTag.tsx';
 import { JobStatus } from '@/shared/types/jobStatus.ts';
 import { getErrorMessage } from '@/shared/api/errorMessage.ts';
@@ -16,7 +18,11 @@ export function ChapterReaderPage() {
     const navigate = useNavigate();
     const { playChapter, track, status, togglePlay } = useAudioPlayer();
 
-    const chapterQuery = useChapterQuery(chapterId);
+    const jobQuery = useCurrentTtsJobQuery();
+    const ttsRunningForNovel = isActiveTtsJob(jobQuery.data) && jobQuery.data?.novelId === novelId;
+    const chapterQuery = useChapterQuery(chapterId, {
+        refetchInterval: ttsRunningForNovel ? 2000 : undefined,
+    });
     const novelQuery = useNovelQuery(chapterQuery.data?.novelId ?? novelId);
 
     if (!chapterId) {
@@ -39,6 +45,11 @@ export function ChapterReaderPage() {
     const novelTitle = novelQuery.data?.title ?? 'Truyện';
     const parentPath = `/novels/${chapter.novelId}`;
     const hasContent = Boolean(chapter.content?.trim());
+    const canPlay = chapter.hasMp3 || chapter.hasPartialMp3;
+    const partialPct =
+        chapter.ttsCharsTotal > 0
+            ? Math.min(100, Math.floor((chapter.ttsCharsDone / chapter.ttsCharsTotal) * 100))
+            : 0;
     const isCurrentTrack = track?.chapterId === chapter.id;
     const isPlayingThis = isCurrentTrack && (status === 'playing' || status === 'loading');
 
@@ -71,22 +82,41 @@ export function ChapterReaderPage() {
                 <Space wrap style={{ marginBottom: 8 }}>
                     <JobStatusTag prefix="Crawl" status={chapter.crawlStatus} />
                     <JobStatusTag prefix="TTS" status={chapter.ttsStatus} />
-                    {chapter.hasMp3 ? <Tag color="green">MP3 có sẵn</Tag> : <Tag>Chưa có MP3</Tag>}
+                    {chapter.hasMp3 ? (
+                        <Tag color="green">MP3 có sẵn</Tag>
+                    ) : chapter.hasPartialMp3 ? (
+                        <Tag color="orange">Đã TTS {partialPct}% — nghe sớm được</Tag>
+                    ) : (
+                        <Tag>Chưa có MP3</Tag>
+                    )}
                 </Space>
                 <Typography.Title level={2} style={{ marginTop: 0 }}>
                     {chapter.title}
                 </Typography.Title>
 
-                {chapter.hasMp3 ? (
-                    <Button
-                        type="primary"
-                        icon={<CaretRightOutlined />}
-                        loading={status === 'loading' && isCurrentTrack}
-                        onClick={onListen}
-                        style={{ marginBottom: 16 }}
-                    >
-                        {isPlayingThis ? 'Tạm dừng' : isCurrentTrack ? 'Tiếp tục' : 'Nghe chương này'}
-                    </Button>
+                {canPlay ? (
+                    <>
+                        <Button
+                            type="primary"
+                            icon={<CaretRightOutlined />}
+                            loading={status === 'loading' && isCurrentTrack}
+                            onClick={onListen}
+                            style={{ marginBottom: chapter.hasPartialMp3 ? 8 : 16 }}
+                        >
+                            {isPlayingThis
+                                ? 'Tạm dừng'
+                                : isCurrentTrack
+                                  ? 'Tiếp tục'
+                                  : chapter.hasMp3
+                                    ? 'Nghe chương này'
+                                    : `Nghe phần đã TTS (${partialPct}%)`}
+                        </Button>
+                        {chapter.hasPartialMp3 ? (
+                            <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
+                                Chương đang được TTS tiếp; bạn có thể nghe ngay phần đầu, phần còn lại sẽ tự nối vào khi hoàn tất.
+                            </Typography.Paragraph>
+                        ) : null}
+                    </>
                 ) : (
                     <Alert type="info" showIcon style={{ marginBottom: 16 }} title="Chương này chưa có file MP3." />
                 )}

@@ -36,6 +36,9 @@ export class Chapter {
     @Column({ name: 'mp3_path', type: 'varchar', length: 2048, nullable: true })
     mp3Path!: string | null;
 
+    @Column({ name: 'partial_mp3_path', type: 'varchar', length: 2048, nullable: true })
+    partialMp3Path!: string | null;
+
     @Column({ name: 'has_bgm', type: 'boolean', default: false })
     hasBgm!: boolean;
 

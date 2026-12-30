@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import random
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Callable
@@ -50,10 +52,12 @@ from db import (
     STATUS_FAILED,
     _mp3_needs_generation,
     chapter_has_content,
+    clear_chapter_partial_mp3,
     get_chapters_for_novel,
     get_chapters_without_mp3,
     increment_tts_chars_done,
     reset_processing_tts_chapters,
+    set_chapter_partial_mp3,
     sort_chapters_for_tts,
     start_tts_chapter,
     update_chapter_mp3,
@@ -101,6 +105,9 @@ _VIENEU_CUE_RE = re.compile(r"\[(?:cười|thở dài|hắng giọng)\]", re.IGN
 
 # Engine offline chạy model trong process riêng (Python >= 3.10), dùng chung cách chia câu.
 OFFLINE_ENGINES = ("vieneu", "zerotts")
+
+# Tỉ lệ ký tự đã TTS tối thiểu để công bố file MP3 tạm cho player nghe sớm.
+_PARTIAL_READY_RATIO = 0.3
 
 
 async def _run_blocking(func, *args):
@@ -771,6 +778,335 @@ def _merge_mp3_files(
             out.write(path.read_bytes())
 
 
+def _partial_path_for(output_path: Path) -> Path:
+    """File MP3 tạm cùng thư mục với file final, chỉ player đọc khi đang TTS."""
+    return output_path.with_name(output_path.stem + ".partial.mp3")
+
+
+def _loudnorm_pcm(raw_pcm: bytes, *, frame_rate: int, channels: int) -> bytes:
+    """Chuẩn hóa EBU R128 cho một đoạn PCM ngắn (đã trộn BGM nếu có).
+
+    loudnorm một pass chỉ nhả output khi hết stream nên không thể đặt trong
+    pipeline stream dài; xử lý từng chunk rồi nối PCM đã chuẩn hóa vào encoder.
+    Lỗi chuẩn hóa giữ nguyên PCM gốc để không hỏng chương.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not raw_pcm:
+        return raw_pcm
+    args = [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        str(frame_rate),
+        "-ac",
+        str(channels),
+        "-i",
+        "pipe:0",
+        "-af",
+        "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-f",
+        "s16le",
+        "-ar",
+        str(frame_rate),
+        "-ac",
+        str(channels),
+        "-c:a",
+        "pcm_s16le",
+        "pipe:1",
+    ]
+    try:
+        result = subprocess.run(args, input=raw_pcm, capture_output=True)
+    except Exception as exc:
+        log_message(f"Lưu ý: không chuẩn hóa âm lượng đoạn ({exc}) — giữ PCM gốc.")
+        return raw_pcm
+    if result.returncode != 0 or not result.stdout:
+        tail = (result.stderr or b"").decode("utf-8", errors="replace").strip()[-300:]
+        log_message(f"Lưu ý: không chuẩn hóa âm lượng đoạn ({tail or 'không rõ lỗi'}) — giữ PCM gốc.")
+        return raw_pcm
+    return result.stdout
+
+
+class _Mp3StreamEncoder:
+    """Encoder MP3 chạy suốt chương: nhận PCM liên tục, ghi dần file partial."""
+
+    def __init__(self, partial_path: Path, frame_rate: int, channels: int) -> None:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("Không có ffmpeg để tạo MP3 stream")
+        self.partial_path = partial_path
+        self._reader_error: Exception | None = None
+        partial_path.parent.mkdir(parents=True, exist_ok=True)
+        partial_path.write_bytes(b"")
+        args = [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "s16le",
+            "-ar",
+            str(frame_rate),
+            "-ac",
+            str(channels),
+            "-i",
+            "pipe:0",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            "-write_xing",
+            "0",
+            "-id3v2_version",
+            "0",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ]
+        self._proc = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+        self._reader = threading.Thread(target=self._pump_stdout, daemon=True)
+        self._reader.start()
+
+    def _pump_stdout(self) -> None:
+        try:
+            while True:
+                data = self._proc.stdout.read(16 * 1024)
+                if not data:
+                    break
+                # Mở/đóng từng lần để backend (tiến trình khác) đọc file dần dễ dàng.
+                with open(self.partial_path, "ab", buffering=0) as handle:
+                    handle.write(data)
+        except Exception as exc:
+            self._reader_error = exc
+
+    def write(self, pcm: bytes) -> None:
+        if not pcm:
+            return
+        if self._proc.poll() is not None:
+            raise RuntimeError(f"Encoder MP3 đã dừng (mã {self._proc.returncode})")
+        try:
+            self._proc.stdin.write(pcm)
+            self._proc.stdin.flush()
+        except Exception as exc:
+            raise RuntimeError(f"Không ghi được PCM vào encoder MP3: {exc}") from exc
+
+    def finish(self) -> None:
+        try:
+            if self._proc.stdin and not self._proc.stdin.closed:
+                self._proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            self._proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=5)
+        self._reader.join(timeout=15)
+        stderr = b""
+        try:
+            if self._proc.stderr:
+                stderr = self._proc.stderr.read() or b""
+        except Exception:
+            pass
+        if self._reader_error is not None:
+            raise RuntimeError(f"Lỗi ghi file MP3 tạm: {self._reader_error}")
+        if self._proc.returncode != 0:
+            tail = stderr.decode("utf-8", errors="replace").strip()[-400:]
+            raise RuntimeError(f"Encoder MP3 lỗi (mã {self._proc.returncode}): {tail}")
+        if not self.partial_path.is_file() or self.partial_path.stat().st_size <= 0:
+            raise RuntimeError(f"Không tạo được file MP3 tạm: {self.partial_path}")
+
+    def abort(self) -> None:
+        try:
+            if self._proc.stdin and not self._proc.stdin.closed:
+                self._proc.stdin.close()
+        except Exception:
+            pass
+        if self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=3)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+        self._reader.join(timeout=5)
+
+
+class _ProgressiveChapterWriter:
+    """Biến từng chunk MP3 thành PCM đã trộn BGM + loudnorm rồi đưa vào encoder.
+
+    Nhờ vậy file partial luôn có BGM và chuẩn hóa âm lượng ngay khi còn đang
+    TTS; file final sau khi xong chính là file partial đó (cùng một stream MP3,
+    không re-encode lại toàn chương).
+    """
+
+    def __init__(self, partial_path: Path, *, use_bgm: bool) -> None:
+        self.partial_path = partial_path
+        self.use_bgm = use_bgm
+        self.has_bgm = False
+        self._bgm_checked = False
+        self._bgm_src = None
+        self._encoder: _Mp3StreamEncoder | None = None
+        self._frame_rate = 24000
+        self._channels = 1
+        self._fed_ms = 0
+
+    def _start_encoder(self, frame_rate: int, channels: int) -> None:
+        self._frame_rate = frame_rate
+        self._channels = channels
+        self._encoder = _Mp3StreamEncoder(self.partial_path, frame_rate, channels)
+
+    def _prepare_bgm_state(self) -> bool:
+        """Kiểm tra nguồn BGM một lần; lỗi thì giữ giọng đọc như nhánh cũ."""
+        if not self.use_bgm:
+            return False
+        if not self._bgm_checked:
+            self._bgm_checked = True
+            try:
+                _load_bgm_source()
+            except Exception as exc:
+                log_message(f"Lưu ý: không trộn được nhạc nền ({exc}) — giữ file giọng đọc.")
+                self.use_bgm = False
+        return self.use_bgm
+
+    def _bgm_source(self):
+        """Resample + giảm âm lượng BGM một lần cho cả chương (không copy mỗi chunk)."""
+        if self._bgm_src is None:
+            src = _load_bgm_source()
+            src = src.set_frame_rate(self._frame_rate).set_channels(self._channels).set_sample_width(2)
+            self._bgm_src = src + BGM_VOLUME_DB
+        return self._bgm_src
+
+    def _bgm_slice(self, duration_ms: int, *, is_last: bool):
+        from pydub import AudioSegment
+
+        frame_rate = self._frame_rate
+        channels = self._channels
+        offset_ms = self._fed_ms
+        source = self._bgm_source()
+        source_len = len(source)
+        if source_len <= 0:
+            return AudioSegment.silent(duration=duration_ms, frame_rate=frame_rate, channels=channels)
+        if BGM_LOOP:
+            remaining = duration_ms
+            pos = offset_ms % source_len
+            parts = []
+            while remaining > 0:
+                take = min(remaining, source_len - pos)
+                parts.append(source[pos : pos + take])
+                remaining -= take
+                pos = 0
+            bgm = parts[0]
+            for part in parts[1:]:
+                bgm = bgm + part
+        elif offset_ms >= source_len:
+            bgm = AudioSegment.silent(duration=duration_ms, frame_rate=frame_rate, channels=channels)
+        else:
+            bgm = source[offset_ms : offset_ms + duration_ms]
+            if len(bgm) < duration_ms:
+                bgm = bgm + AudioSegment.silent(
+                    duration=duration_ms - len(bgm), frame_rate=frame_rate, channels=channels
+                )
+        if len(bgm) < duration_ms:
+            bgm = bgm + AudioSegment.silent(
+                duration=duration_ms - len(bgm), frame_rate=frame_rate, channels=channels
+            )
+        elif len(bgm) > duration_ms:
+            bgm = bgm[:duration_ms]
+        # Fade BGM ở đầu chương và cuối chương giống _fit_bgm_to_voice.
+        if offset_ms == 0:
+            bgm = bgm.fade_in(min(BGM_FADE_IN_MS, len(bgm)))
+        if is_last:
+            bgm = bgm.fade_out(min(BGM_FADE_OUT_MS, len(bgm)))
+        return bgm
+
+    def add_chunk(self, chunk_path: Path, index: int, gap_ms: int, is_last: bool) -> None:
+        from pydub import AudioSegment
+
+        seg = AudioSegment.from_mp3(str(chunk_path))
+        if self._encoder is None:
+            self._start_encoder(seg.frame_rate, seg.channels)
+        frame_rate = self._frame_rate
+        channels = self._channels
+        seg = seg.set_frame_rate(frame_rate).set_channels(channels).set_sample_width(2)
+        # Fade 2 đầu mỗi chunk cùng biên độ với _merge_mp3_files để mối nối không nổ.
+        seg = seg.fade_in(15).fade_out(25)
+        voice = seg
+        if index > 0 and gap_ms and gap_ms > 0:
+            gap = _room_tone_gap(gap_ms, frame_rate=frame_rate, channels=channels)
+            if gap is None:
+                gap = AudioSegment.silent(duration=gap_ms, frame_rate=frame_rate, channels=channels)
+            gap = gap.set_frame_rate(frame_rate).set_channels(channels).set_sample_width(2)
+            voice = gap + seg
+        mixed = voice
+        if self._prepare_bgm_state():
+            try:
+                bgm = self._bgm_slice(len(voice), is_last=is_last)
+                mixed = voice.overlay(bgm)
+                self.has_bgm = True
+            except Exception as exc:
+                log_message(f"Lưu ý: không trộn được nhạc nền ({exc}) — giữ file giọng đọc.")
+                self.use_bgm = False
+                mixed = voice
+        normalized = _loudnorm_pcm(
+            mixed.raw_data,
+            frame_rate=frame_rate,
+            channels=channels,
+        )
+        self._encoder.write(normalized)
+        self._fed_ms += len(voice)
+
+    def finish(self) -> None:
+        if self._encoder is None:
+            raise RuntimeError("Không có chunk nào để tạo MP3")
+        self._encoder.finish()
+
+    def abort(self) -> None:
+        if self._encoder is not None:
+            self._encoder.abort()
+
+
+def _wait_for_partial_file(partial_path: Path, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if partial_path.is_file() and partial_path.stat().st_size > 0:
+                return True
+        except OSError:
+            pass
+        time.sleep(0.05)
+    return False
+
+
+def _finalize_partial_mp3(partial_path: Path, output_path: Path) -> None:
+    """Đưa file partial (đã đủ nội dung) thành file MP3 chính thức."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(str(partial_path), str(output_path))
+        return
+    except OSError:
+        # Windows có thể không rename được file backend đang mở để stream.
+        pass
+    tmp_path = output_path.with_name(output_path.stem + ".final.tmp.mp3")
+    shutil.copyfile(str(partial_path), str(tmp_path))
+    os.replace(str(tmp_path), str(output_path))
+
+
 class _TtsProgressTimer:
     def __init__(self, chapter_number: int, title: str) -> None:
         self.chapter_number = chapter_number
@@ -931,6 +1267,121 @@ async def _tts_chapter_content(
         _merge_mp3_files(chunk_paths, output_path)
 
 
+def _plan_progressive_chunks(
+    content: str, engine: str
+) -> tuple[list[str], list[int] | None] | None:
+    """Trả danh sách chunk để TTS dần; None nếu chương chỉ 1 request."""
+    content = _normalize_tts_text(content)
+    if not content:
+        return None
+    if engine in OFFLINE_ENGINES:
+        content = _prepare_vieneu_speech(content)
+        if not content:
+            return None
+        chunks, gaps = _split_vieneu_chunks_with_gaps(content)
+        if len(chunks) <= 1:
+            return None
+        gaps_ms = None
+        if gaps and len(gaps) >= len(chunks) - 1:
+            gaps_ms = [_vieneu_gap_ms(gaps[i]) for i in range(len(chunks) - 1)]
+        return chunks, gaps_ms
+    if not ENABLE_TTS_CHUNK or len(content) <= TTS_CHUNK_SIZE:
+        return None
+    chunks = _split_text_into_chunks(content)
+    if len(chunks) <= 1:
+        return None
+    return chunks, None
+
+
+async def _tts_chapter_progressive(
+    ch: Chapter,
+    chunks: list[str],
+    gaps_ms: list[int] | None,
+    partial_path: Path,
+    chunk_sem: asyncio.Semaphore,
+    *,
+    engine: str,
+    voice: str,
+    rate: str,
+    use_bgm: bool,
+    quiet: bool = False,
+) -> bool:
+    """TTS từng chunk, ghi nối vào MP3 tạm (đã BGM + loudnorm) ngay khi chunk xong.
+
+    Trả về True nếu BGM thực sự được trộn vào MP3.
+    """
+    chars_total = sum(len(chunk) for chunk in chunks)
+    start_tts_chapter(ch.id, chars_total)
+    progress_timer = _TtsProgressTimer(ch.chapter_number, ch.title)
+    processed = 0
+    published = False
+
+    def _on_chunk_done(delta: int) -> None:
+        done, total = increment_tts_chars_done(ch.id, delta)
+        progress_timer.report(done, total, quiet=quiet)
+
+    writer = _ProgressiveChapterWriter(partial_path, use_bgm=use_bgm)
+    with tempfile.TemporaryDirectory(prefix="tts_chunk_", dir=_tts_temp_dir()) as tmp_dir:
+        tmp = Path(tmp_dir)
+        chunk_paths = [tmp / f"chunk_{i:03d}.mp3" for i in range(len(chunks))]
+        tasks = [
+            asyncio.create_task(
+                _tts_single_chunk(
+                    chunk_text,
+                    chunk_paths[i],
+                    chunk_sem,
+                    engine=engine,
+                    voice=voice,
+                    rate=rate,
+                    on_chunk_done=_on_chunk_done,
+                )
+            )
+            for i, chunk_text in enumerate(chunks)
+        ]
+        try:
+            # Await theo đúng thứ tự chunk để file partial luôn đúng trình tự truyện,
+            # kể cả khi TTS_CHUNK_CONCURRENCY > 1.
+            for i, task in enumerate(tasks):
+                await task
+                gap_ms = 0
+                if i > 0 and gaps_ms and i - 1 < len(gaps_ms):
+                    gap_ms = gaps_ms[i - 1]
+                await _run_blocking(
+                    writer.add_chunk,
+                    chunk_paths[i],
+                    i,
+                    gap_ms,
+                    i == len(chunks) - 1,
+                )
+                processed += len(chunks[i])
+                if (
+                    not published
+                    and processed >= max(1, chars_total) * _PARTIAL_READY_RATIO
+                ):
+                    ready = await _run_blocking(_wait_for_partial_file, partial_path)
+                    if ready:
+                        set_chapter_partial_mp3(ch.id, str(partial_path), has_bgm=writer.has_bgm)
+                        published = True
+                        if not quiet:
+                            pct = _progress_pct(processed, chars_total)
+                            log_message(
+                                f"[TTS] Ch.{ch.chapter_number} — đã TTS {pct}%: "
+                                f"có thể nghe sớm ({partial_path.name})"
+                            )
+            await _run_blocking(writer.finish)
+            return writer.has_bgm
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            try:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            except Exception:
+                pass
+            await _run_blocking(writer.abort)
+            raise
+
+
 async def _tts_chapter(
     ch: Chapter,
     output_path: Path,
@@ -949,7 +1400,40 @@ async def _tts_chapter(
         if not quiet:
             pct = _progress_pct(idx, total)
             log_message(f"  [{idx}/{total}] ({pct}%) TTS: {ch.title}")
+        partial_path = _partial_path_for(output_path)
+        completed = False
         try:
+            clear_chapter_partial_mp3(ch.id)
+            try:
+                partial_path.unlink()
+            except OSError:
+                pass
+            plan = _plan_progressive_chunks(ch.content, engine)
+            if plan is not None and _ffmpeg_on_path():
+                chunks, gaps_ms = plan
+                has_bgm = await _tts_chapter_progressive(
+                    ch,
+                    chunks,
+                    gaps_ms,
+                    partial_path,
+                    chunk_sem,
+                    engine=engine,
+                    voice=voice,
+                    rate=rate,
+                    use_bgm=use_bgm,
+                    quiet=quiet,
+                )
+                _finalize_partial_mp3(partial_path, output_path)
+                if not output_path.is_file() or output_path.stat().st_size <= 0:
+                    raise RuntimeError(f"Không tạo được file MP3: {output_path}")
+                update_chapter_mp3(ch.id, str(output_path), has_bgm=has_bgm)
+                completed = True
+                try:
+                    partial_path.unlink()
+                except OSError:
+                    pass
+                return output_path
+
             await _tts_chapter_content(
                 ch,
                 ch.content,
@@ -968,12 +1452,23 @@ async def _tts_chapter(
             if not output_path.is_file() or output_path.stat().st_size <= 0:
                 raise RuntimeError(f"Không tạo được file MP3: {output_path}")
             update_chapter_mp3(ch.id, str(output_path), has_bgm=mixed)
+            completed = True
             return output_path
         except Exception as exc:
             update_tts_status(ch.id, STATUS_FAILED)
             if not quiet:
                 log_message(f"[TTS Lỗi] Ch.{ch.chapter_number} ({ch.title}): {exc}")
             raise
+        finally:
+            if not completed:
+                try:
+                    clear_chapter_partial_mp3(ch.id)
+                except Exception:
+                    pass
+                try:
+                    partial_path.unlink()
+                except OSError:
+                    pass
 
 
 async def _generate_all_mp3(

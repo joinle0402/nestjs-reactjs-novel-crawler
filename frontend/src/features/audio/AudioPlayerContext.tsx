@@ -1,5 +1,12 @@
 import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
-import { getChapter, getChapterAudioUrl, getChapterByNumber, type ChapterDetail, type ChapterNeighbor } from '@/features/chapters/api/chaptersApi.ts';
+import {
+    getChapter,
+    getChapterAudioUrl,
+    getChapterByNumber,
+    getChapterLiveAudioUrl,
+    type ChapterDetail,
+    type ChapterNeighbor,
+} from '@/features/chapters/api/chaptersApi.ts';
 import { getBgmAudioUrl } from '@/features/bgm/api/bgmApi.ts';
 import { getPlayback, upsertPlayback } from '@/features/novels/api/novelsApi.ts';
 
@@ -49,6 +56,7 @@ type AudioPlayerContextValue = {
 const AudioPlayerContext = createContext<AudioPlayerContextValue | null>(null);
 
 const PLAYBACK_SAVE_INTERVAL_MS = 8_000;
+const LIVE_SWITCH_POLL_MS = 2_000;
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 const BGM_STORAGE_KEY = 'nc-bgm-id';
 const BGM_ALWAYS_STORAGE_KEY = 'nc-bgm-always';
@@ -92,6 +100,10 @@ function toTrack(novelTitle: string, chapter: ChapterDetail): PlayableTrack {
     };
 }
 
+function hasPlayableAudio(chapter: Pick<ChapterDetail | ChapterNeighbor, 'hasMp3' | 'hasPartialMp3'>): boolean {
+    return chapter.hasMp3 || chapter.hasPartialMp3;
+}
+
 async function findNearestWithAudio(
     start: ChapterNeighbor | null,
     direction: 'prev' | 'next',
@@ -101,7 +113,7 @@ async function findNearestWithAudio(
         return null;
     }
     const detail = await getChapter(start.id);
-    if (detail.hasMp3) {
+    if (hasPlayableAudio(detail)) {
         return detail;
     }
     const neighbor = direction === 'prev' ? detail.prev : detail.next;
@@ -121,10 +133,12 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
     const bgmOverrideRef = useRef<string | null | undefined>(undefined);
     const lastSavedAtRef = useRef(0);
     const pendingResumeRef = useRef<number | null>(null);
+    const switchingToFinalRef = useRef(false);
     const resumeInflightRef = useRef<{ novelId: number; promise: Promise<PlayableTrack | null> } | null>(null);
     const syncBgmRef = useRef<(playing: boolean) => void>(() => undefined);
 
     const [track, setTrack] = useState<PlayableTrack | null>(null);
+    const [liveTrackId, setLiveTrackId] = useState<number | null>(null);
     const [status, setStatus] = useState<PlayerStatus>('idle');
     const [currentTime, setCurrentTime] = useState(0);
     const [duration, setDuration] = useState(0);
@@ -153,6 +167,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         audioRef.current = audio;
 
         const onLoaded = () => {
+            switchingToFinalRef.current = false;
             // Changing src / load() resets playbackRate to 1 — re-apply UI rate.
             audio.playbackRate = rateRef.current;
             setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
@@ -163,12 +178,20 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             }
             pendingResumeRef.current = null;
         };
+        const onDurationChange = () => {
+            if (Number.isFinite(audio.duration)) {
+                setDuration(audio.duration);
+            }
+        };
         const onTimeUpdate = () => setCurrentTime(audio.currentTime);
         const onPlay = () => {
             setStatus('playing');
             syncBgmRef.current(true);
         };
         const onPause = () => {
+            if (switchingToFinalRef.current) {
+                return;
+            }
             if (!audio.ended) {
                 setStatus('paused');
                 syncBgmRef.current(false);
@@ -177,11 +200,13 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         const onWaiting = () => setStatus('loading');
         const onPlaying = () => setStatus('playing');
         const onError = () => {
+            switchingToFinalRef.current = false;
             setStatus('error');
             setErrorMessage('Không phát được file MP3. Kiểm tra backend / STORAGE_ROOT.');
         };
 
         audio.addEventListener('loadedmetadata', onLoaded);
+        audio.addEventListener('durationchange', onDurationChange);
         audio.addEventListener('timeupdate', onTimeUpdate);
         audio.addEventListener('play', onPlay);
         audio.addEventListener('pause', onPause);
@@ -194,6 +219,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             audio.removeAttribute('src');
             audio.load();
             audio.removeEventListener('loadedmetadata', onLoaded);
+            audio.removeEventListener('durationchange', onDurationChange);
             audio.removeEventListener('timeupdate', onTimeUpdate);
             audio.removeEventListener('play', onPlay);
             audio.removeEventListener('pause', onPause);
@@ -294,7 +320,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         if (!audio) {
             return;
         }
-        if (!chapter.hasMp3) {
+        if (!hasPlayableAudio(chapter)) {
             setStatus('error');
             setErrorMessage('Chương này chưa có MP3.');
             return;
@@ -311,7 +337,8 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         pendingResumeRef.current = resumePositionSec ?? null;
         lastSavedAtRef.current = 0;
 
-        audio.src = getChapterAudioUrl(chapter.id);
+        audio.src = chapter.hasMp3 ? getChapterAudioUrl(chapter.id) : getChapterLiveAudioUrl(chapter.id);
+        setLiveTrackId(chapter.hasMp3 ? null : chapter.id);
         audio.load();
         // load() resets playbackRate; set again before play and again on loadedmetadata.
         audio.playbackRate = rateRef.current;
@@ -340,7 +367,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
                     return;
                 }
                 try {
-                    const nextChapter = current.next.hasMp3 ? await getChapter(current.next.id) : await findNearestWithAudio(current.next, 'next');
+                    const nextChapter = hasPlayableAudio(current.next)
+                        ? await getChapter(current.next.id)
+                        : await findNearestWithAudio(current.next, 'next');
                     if (!nextChapter) {
                         setStatus('paused');
                         syncBgmRef.current(false);
@@ -358,6 +387,66 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
         audio.addEventListener('ended', onEnded);
         return () => audio.removeEventListener('ended', onEnded);
     }, [loadAndPlay, savePlayback]);
+
+    // Đang phát bản partial: khi worker hoàn tất, chuyển sang file final (có Range/seek)
+    // và giữ nguyên vị trí đang nghe.
+    useEffect(() => {
+        if (liveTrackId == null) {
+            return;
+        }
+        let cancelled = false;
+        const timer = window.setInterval(() => {
+            void (async () => {
+                try {
+                    const latest = await getChapter(liveTrackId);
+                    if (cancelled) {
+                        return;
+                    }
+                    const current = trackRef.current;
+                    const audio = audioRef.current;
+                    if (!current || current.chapterId !== liveTrackId || !audio) {
+                        return;
+                    }
+                    if (latest.hasMp3) {
+                        setLiveTrackId(null);
+                        const resumeAt = audio.currentTime || 0;
+                        const wasPlaying = !audio.paused && !audio.ended;
+                        if (latest.hasBgm !== current.hasBgm) {
+                            setTrack((prev) =>
+                                prev && prev.chapterId === latest.id ? { ...prev, hasBgm: latest.hasBgm } : prev,
+                            );
+                        }
+                        pendingResumeRef.current = resumeAt > 0 ? resumeAt : null;
+                        switchingToFinalRef.current = true;
+                        audio.src = `${getChapterAudioUrl(latest.id)}?v=${Date.now()}`;
+                        audio.load();
+                        audio.playbackRate = rateRef.current;
+                        if (wasPlaying) {
+                            try {
+                                await audio.play();
+                            } catch {
+                                switchingToFinalRef.current = false;
+                                setStatus('paused');
+                            }
+                        } else {
+                            switchingToFinalRef.current = false;
+                            setCurrentTime(resumeAt);
+                            setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
+                            setStatus('paused');
+                        }
+                    } else if (!latest.hasPartialMp3) {
+                        setLiveTrackId(null);
+                    }
+                } catch {
+                    // Lỗi mạng tạm thời: thử lại ở nhịp poll sau.
+                }
+            })();
+        }, LIVE_SWITCH_POLL_MS);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+        };
+    }, [liveTrackId]);
 
     useEffect(() => {
         const audio = audioRef.current;
@@ -572,7 +661,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             return;
         }
         try {
-            const prevChapter = current.prev.hasMp3 ? await getChapter(current.prev.id) : await findNearestWithAudio(current.prev, 'prev');
+            const prevChapter = hasPlayableAudio(current.prev)
+                ? await getChapter(current.prev.id)
+                : await findNearestWithAudio(current.prev, 'prev');
             if (!prevChapter) return;
             await loadAndPlay(current.novelTitle, prevChapter, 0);
         } catch {
@@ -587,7 +678,9 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             return;
         }
         try {
-            const nextChapter = current.next.hasMp3 ? await getChapter(current.next.id) : await findNearestWithAudio(current.next, 'next');
+            const nextChapter = hasPlayableAudio(current.next)
+                ? await getChapter(current.next.id)
+                : await findNearestWithAudio(current.next, 'next');
             if (!nextChapter) return;
             await loadAndPlay(current.novelTitle, nextChapter, 0);
         } catch {
@@ -605,6 +698,7 @@ export function AudioPlayerProvider({ children }: { children: ReactNode }) {
             audio.load();
         }
         setTrack(null);
+        setLiveTrackId(null);
         setStatus('idle');
         setCurrentTime(0);
         setDuration(0);

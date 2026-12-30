@@ -24,6 +24,7 @@ export type ChapterListItem = {
     ttsStatus: Chapter['ttsStatus'];
     mp3Path: string | null;
     hasMp3: boolean;
+    hasPartialMp3: boolean;
     hasBgm: boolean;
     ttsCharsTotal: number;
     ttsCharsDone: number;
@@ -58,6 +59,7 @@ export class ChaptersService {
                 'chapter.crawlStatus',
                 'chapter.ttsStatus',
                 'chapter.mp3Path',
+                'chapter.partialMp3Path',
                 'chapter.hasBgm',
                 'chapter.ttsCharsTotal',
                 'chapter.ttsCharsDone',
@@ -145,6 +147,7 @@ export class ChaptersService {
             content: model.content,
             mp3Path: model.mp3Path,
             hasMp3: Boolean(model.mp3Path),
+            hasPartialMp3: Boolean(model.partialMp3Path),
             hasBgm: Boolean(model.hasBgm),
             crawledAt: model.crawledAt,
             crawlStatus: model.crawlStatus,
@@ -238,6 +241,7 @@ export class ChaptersService {
         await this.chaptersRepository.remove(model);
         try {
             removeChapterMp3File(model.mp3Path);
+            removeChapterMp3File(model.partialMp3Path);
         } catch (error) {
             // Xoá file lỗi (file đang mở, quyền...) không được làm hỏng thao tác xoá chương trong DB.
             this.logger.warn(`Không xoá được file MP3 của chương ${id}: ${error instanceof Error ? error.message : String(error)}`);
@@ -266,6 +270,25 @@ export class ChaptersService {
         return { id: model.id, mp3Path: model.mp3Path };
     }
 
+    async getAudioSource(id: number): Promise<{
+        id: number;
+        mp3Path: string | null;
+        partialMp3Path: string | null;
+        ttsStatus: JobStatus;
+    }> {
+        const model = await this.chaptersRepository.findOne({
+            where: { id },
+            select: { id: true, mp3Path: true, partialMp3Path: true, ttsStatus: true },
+        });
+        throwUnless(model, `Không tìm thấy chương với id ${id}`, HttpStatus.NOT_FOUND);
+        return {
+            id: model.id,
+            mp3Path: model.mp3Path,
+            partialMp3Path: model.partialMp3Path,
+            ttsStatus: model.ttsStatus,
+        };
+    }
+
     private async findNeighbor(chapter: Chapter, direction: 'prev' | 'next'): Promise<ChapterNeighbor | null> {
         const neighbor = await this.chaptersRepository.findOne({
             where: {
@@ -273,7 +296,14 @@ export class ChaptersService {
                 chapterNumber: direction === 'prev' ? LessThan(chapter.chapterNumber) : MoreThan(chapter.chapterNumber),
             },
             order: { chapterNumber: direction === 'prev' ? 'DESC' : 'ASC' },
-            select: { id: true, chapterNumber: true, title: true, mp3Path: true, hasBgm: true },
+            select: {
+                id: true,
+                chapterNumber: true,
+                title: true,
+                mp3Path: true,
+                partialMp3Path: true,
+                hasBgm: true,
+            },
         });
         if (!neighbor) {
             return null;
@@ -283,6 +313,7 @@ export class ChaptersService {
             chapterNumber: neighbor.chapterNumber,
             title: neighbor.title,
             hasMp3: Boolean(neighbor.mp3Path),
+            hasPartialMp3: Boolean(neighbor.partialMp3Path),
             hasBgm: Boolean(neighbor.hasBgm),
         };
     }
@@ -299,6 +330,7 @@ export class ChaptersService {
             ttsStatus: chapter.ttsStatus,
             mp3Path: chapter.mp3Path,
             hasMp3: Boolean(chapter.mp3Path),
+            hasPartialMp3: Boolean(chapter.partialMp3Path),
             hasBgm: Boolean(chapter.hasBgm),
             ttsCharsTotal: chapter.ttsCharsTotal,
             ttsCharsDone: chapter.ttsCharsDone,

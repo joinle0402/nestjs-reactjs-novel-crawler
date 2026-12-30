@@ -330,7 +330,7 @@ export function NovelDetailPage() {
         setListenChoiceOpen(false);
         try {
             const chapter = await getChapterByNumber(novelId, 1);
-            if (!chapter.hasMp3) {
+            if (!chapter.hasMp3 && !chapter.hasPartialMp3) {
                 message.warning('Chương 1 chưa có file nghe, hãy chạy TTS trước.');
                 return;
             }
@@ -523,7 +523,7 @@ export function NovelDetailPage() {
             render: (_, chapter) => (
                 <Space size={0} onClick={(event) => event.stopPropagation()}>
                     <Button
-                        disabled={!chapter.hasMp3 || !novelId || !novelQuery.data}
+                        disabled={(!chapter.hasMp3 && !chapter.hasPartialMp3) || !novelId || !novelQuery.data}
                         type="link"
                         size="small"
                         icon={<CaretRightOutlined />}
