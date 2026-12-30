@@ -31,7 +31,7 @@ export type TtsSampleFile = {
 /** Tên file phải khớp cache_filename() trong worker/tts_sample.py. */
 export function ttsSampleCacheName(engine: string, voice: string, rate: string): string {
     const voicePart = voice.replace(INVALID_FILENAME, '_');
-    if (engine === 'vieneu' || engine === 'zerotts') {
+    if (engine === 'vieneu' || engine === 'zerotts' || engine === 'vina') {
         return `${engine}__${voicePart}.mp3`;
     }
     const ratePart = rate.replace('+', 'plus').replace('-', 'minus').replace('%', '');
@@ -154,13 +154,13 @@ export class TtsSampleService {
     }
 
     private async assertOfflineEngineIdle(engine: string): Promise<void> {
-        if (engine !== 'vieneu' && engine !== 'zerotts') {
+        if (engine !== 'vieneu' && engine !== 'zerotts' && engine !== 'vina') {
             return;
         }
         const active = await this.jobsRepository.findOne({
             where: [{ status: 'pending' }, { status: 'running' }],
         });
-        const label = engine === 'zerotts' ? 'ZeroTTS' : 'VieNeu';
+        const label = engine === 'zerotts' ? 'ZeroTTS' : engine === 'vina' ? 'Vina-TTS' : 'VieNeu';
         throwIf(active, `Đang tạo audio. Nghe thử ${label} sau khi job xong để không phải chờ engine.`);
     }
 

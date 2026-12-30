@@ -90,7 +90,7 @@ BGM_FADE_IN_MS = 2000
 BGM_FADE_OUT_MS = 3000
 BGM_EXPORT_BITRATE = "128k"
 
-# TTS — engine và giọng nằm ở tts_settings.json (edge-tts, vieneu hoặc zerotts).
+# TTS — engine và giọng nằm ở tts_settings.json (edge-tts, vieneu, zerotts hoặc vina).
 # Giọng, tốc độ và bật/tắt nhạc nền chỉ nằm ở file này.
 # Web (Cài đặt) và console cùng đọc/ghi; BGM_PATH bên trên vẫn là file nhạc.
 TTS_SETTINGS_PATH = WORKER_DIR / "tts_settings.json"
@@ -99,7 +99,7 @@ _TTS_SETTING_DEFAULTS = {
     "voice": "vi-VN-HoaiMyNeural",
     "rate": "+50%",
     "bgmEnabled": True,
-    # Giữ engine offline (VieNeu/ZeroTTS) ấm giữa các lần chạy. 0 = không tự tắt.
+    # Giữ engine offline (VieNeu/ZeroTTS/Vina-TTS) ấm giữa các lần chạy. 0 = không tự tắt.
     "engineIdleMinutes": 0,
     # False = tắt engine ngay khi xong việc (nạp lại model ở lần sau, đổi lại giải phóng RAM/VRAM).
     "keepEngineWarm": False,
@@ -175,7 +175,7 @@ ENABLE_TTS_CHUNK = True
 TTS_CHUNK_SIZE = 3000  # ký tự mỗi chunk; khoảng 2500–4000 ít phiên hơn mà vẫn ổn định
 TTS_CHUNK_CONCURRENCY = 1  # số chunk TTS song song trong 1 chương
 
-# VieNeu/ZeroTTS: gói theo câu. Edge-TTS không dùng các hằng này.
+# Engine offline (VieNeu/ZeroTTS/Vina-TTS): gói theo câu. Edge-TTS không dùng các hằng này.
 VIENEU_CHUNK_MAX_CHARS = 700
 VIENEU_CHUNK_MAX_SENTENCES = 3
 VIENEU_CHUNK_SHORT_CHARS = 80

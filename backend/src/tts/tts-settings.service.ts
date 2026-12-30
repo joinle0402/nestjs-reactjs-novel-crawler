@@ -29,6 +29,7 @@ const ENGINE_LABELS: Record<TtsEngine, string> = {
     'edge-tts': 'edge-tts',
     vieneu: 'VieNeu (offline)',
     zerotts: 'ZeroTTS (offline)',
+    vina: 'Vina-TTS micro (offline)',
 };
 
 export function resolveWorkerDir(): string {

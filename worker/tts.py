@@ -1,4 +1,4 @@
-"""Chuyển nội dung chương thành MP3 (edge-tts hoặc VieNeu)."""
+"""Chuyển nội dung chương thành MP3 (edge-tts, VieNeu, ZeroTTS hoặc Vina-TTS)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from typing import Callable
 import edge_tts
 
 from tts_vieneu_client import close_vieneu, synthesize_vieneu
+from tts_vina_client import close_vina, synthesize_vina
 from tts_zerotts_client import close_zerotts, synthesize_zerotts
 from engine_client import shutdown_all_engines
 from log_utils import format_duration, format_elapsed, log_message
@@ -103,8 +104,9 @@ _JUNK_PHRASES = (
 )
 _VIENEU_CUE_RE = re.compile(r"\[(?:cười|thở dài|hắng giọng)\]", re.IGNORECASE)
 
-# Engine offline chạy model trong process riêng (Python >= 3.10), dùng chung cách chia câu.
-OFFLINE_ENGINES = ("vieneu", "zerotts")
+# Engine offline chạy trong process riêng (VieNeu/ZeroTTS cần Python >= 3.10, Vina-TTS gọi binary Rust),
+# dùng chung cách chia câu.
+OFFLINE_ENGINES = ("vieneu", "zerotts", "vina")
 
 # Tỉ lệ ký tự đã TTS tối thiểu để công bố file MP3 tạm cho player nghe sớm.
 _PARTIAL_READY_RATIO = 0.3
@@ -499,6 +501,9 @@ async def _text_to_mp3(
         return
     if engine == "zerotts":
         await _run_blocking(synthesize_zerotts, text, output_path, voice)
+        return
+    if engine == "vina":
+        await _run_blocking(synthesize_vina, text, output_path, voice)
         return
     communicate = edge_tts.Communicate(text, voice, rate=rate)
     await communicate.save(str(output_path))
@@ -1795,6 +1800,7 @@ def generate_mp3_for_novel(
         except KeyboardInterrupt:
             close_vieneu()
             close_zerotts()
+            close_vina()
             reset_processing_tts_chapters(novel_id)
             if not quiet:
                 log_message("[TTS] Đã dừng. Chạy lại để resume các chương chưa hoàn thành.")

@@ -1,4 +1,4 @@
-"""Client cho process engine TTS sống dài (VieNeu / ZeroTTS).
+"""Client cho process engine TTS sống dài (VieNeu / ZeroTTS / Vina-TTS).
 
 Engine chạy trong process riêng (Python >= 3.10 cho VieNeu, >= 3.9 cho ZeroTTS),
 nạp model một lần rồi phục vụ nhiều job, nhiều lần nghe thử và crawl. Nhờ vậy
@@ -36,9 +36,13 @@ REQUEST_TIMEOUT_SEC = 3600.0
 STATE_CACHE_SEC = 15.0
 LOG_MAX_BYTES = 5 * 1024 * 1024
 
-ENGINE_NAMES = ("vieneu", "zerotts")
-_ENGINE_LABELS = {"vieneu": "VieNeu", "zerotts": "ZeroTTS"}
-_ENGINE_PYTHON_ENV = {"vieneu": "VIENEU_PYTHON", "zerotts": "ZEROTTS_PYTHON"}
+ENGINE_NAMES = ("vieneu", "zerotts", "vina")
+_ENGINE_LABELS = {"vieneu": "VieNeu", "zerotts": "ZeroTTS", "vina": "Vina-TTS"}
+_ENGINE_PYTHON_ENV = {
+    "vieneu": "VIENEU_PYTHON",
+    "zerotts": "ZEROTTS_PYTHON",
+    "vina": "VINA_PYTHON",
+}
 _ENGINE_VENV = {"vieneu": ".venv-vieneu", "zerotts": ".venv-zerotts"}
 _ENGINE_CACHE_DIR = {
     "vieneu": "models--pnnbao-ump--VieNeu-TTS-v3-Turbo",
@@ -47,6 +51,9 @@ _ENGINE_CACHE_DIR = {
 _FINGERPRINT_ENV = (
     "VIENEU_BACKEND",
     "ZEROTTS_MODEL",
+    "VINA_TTS_BIN",
+    "VINA_HOME",
+    "VINA_TTS_THREADS",
     "HF_HOME",
     "HUGGINGFACE_HUB_CACHE",
     "HF_HUB_OFFLINE",
@@ -76,6 +83,9 @@ def engine_python(engine: str) -> Path:
         if not path.is_file():
             raise RuntimeError(f"{_ENGINE_PYTHON_ENV.get(engine)} không tồn tại: {override}")
         return path
+    if engine not in _ENGINE_VENV:
+        # Vina-TTS là binary Rust; wrapper stdlib chạy bằng Python hiện tại, không cần venv riêng.
+        return Path(sys.executable)
     venv_python = WORKER_DIR / _ENGINE_VENV.get(engine, f".venv-{engine}") / "Scripts" / "python.exe"
     if venv_python.is_file():
         return venv_python
@@ -98,6 +108,8 @@ def _lock_path(engine: str) -> Path:
 
 
 def _is_cached(engine: str) -> bool:
+    if engine not in _ENGINE_CACHE_DIR:
+        return False
     hf_home = os.environ.get("HF_HOME") or os.environ.get("HUGGINGFACE_HUB_CACHE")
     if hf_home:
         cache_dir = Path(hf_home)
@@ -111,7 +123,7 @@ def _is_cached(engine: str) -> bool:
 
 def _fingerprint_files(engine: str) -> list:
     files = [SERVER_SCRIPT, WORKER_DIR / "engine_client.py", WORKER_DIR / f"tts_{engine}.py"]
-    if engine == "vieneu":
+    if engine in ("vieneu", "vina"):
         ref_dir = WORKER_DIR / "ref_voices"
         if ref_dir.is_dir():
             files.extend(
@@ -447,7 +459,9 @@ class EngineClient:
             env["HF_HUB_OFFLINE"] = "1"
         cached = env.get("HF_HUB_OFFLINE") == "1"
         label = engine_label(self.engine)
-        if cached:
+        if self.engine == "vina":
+            _log(f"[{label}] đang khởi tạo engine...")
+        elif cached:
             _log(f"[{label}] đang khởi tạo model (local cache)...")
         else:
             _log(f"[{label}] đang tải model (lần đầu có thể mất vài phút)...")

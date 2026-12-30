@@ -1,4 +1,4 @@
-"""Process engine TTS sống dài cho VieNeu / ZeroTTS.
+"""Process engine TTS sống dài cho VieNeu / ZeroTTS / Vina-TTS.
 
 Nạp model một lần rồi phục vụ nhiều job TTS, nhiều lần nghe thử và crawl.
 Giao thức: JSON-line qua TCP loopback; mỗi request mang token trong file

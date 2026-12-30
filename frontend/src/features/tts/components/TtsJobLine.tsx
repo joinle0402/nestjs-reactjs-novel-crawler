@@ -19,6 +19,18 @@ type TtsJobLineProps = {
     job: TtsJob;
 };
 
+const ENGINE_TAGS: Record<string, { label: string; color: string }> = {
+    'edge-tts': { label: 'Edge-TTS', color: 'blue' },
+    vieneu: { label: 'VieNeu', color: 'purple' },
+    zerotts: { label: 'ZeroTTS', color: 'geekblue' },
+    vina: { label: 'Vina-TTS', color: 'green' },
+};
+
+const ENGINE_STROKE_COLORS: Record<string, string> = {
+    vieneu: '#722ed1',
+    vina: '#13c2c2',
+};
+
 export function TtsJobLine({ job }: TtsJobLineProps) {
     const { token } = theme.useToken();
     const stopMutation = useStopTtsJobMutation();
@@ -38,6 +50,7 @@ export function TtsJobLine({ job }: TtsJobLineProps) {
 
     const isRunning = job.status === 'running';
     const isPending = job.status === 'pending';
+    const engineTag = ENGINE_TAGS[job.engine] ?? { label: job.engine, color: 'default' };
 
     const onStop = () => {
         Modal.confirm({
@@ -61,9 +74,7 @@ export function TtsJobLine({ job }: TtsJobLineProps) {
             <div className="tts-job-bar">
                 <div className="tts-job-bar__info">
                     <span className="tts-job-bar__engine">
-                        <Tag color={job.engine === 'vieneu' ? 'purple' : 'blue'}>
-                            {job.engine === 'vieneu' ? 'VieNeu' : 'Edge-TTS'}
-                        </Tag>
+                        <Tag color={engineTag.color}>{engineTag.label}</Tag>
                         <Tag color="cyan">{job.voice}</Tag>
                     </span>
 
@@ -109,7 +120,7 @@ export function TtsJobLine({ job }: TtsJobLineProps) {
                         percent={currentPercent !== null && currentPercent !== undefined ? currentPercent : overallPercent}
                         size="small"
                         status="active"
-                        strokeColor={job.engine === 'vieneu' ? '#722ed1' : token.colorPrimary}
+                        strokeColor={ENGINE_STROKE_COLORS[job.engine] ?? token.colorPrimary}
                         format={(pct) => (currentChapterNumber ? `Chương: ${pct}%` : `${pct}%`)}
                     />
                 </div>
@@ -148,9 +159,7 @@ export function TtsJobLine({ job }: TtsJobLineProps) {
                     <Space>
                         <SoundOutlined />
                         <span>Log tiến trình TTS: {job.novelTitle}</span>
-                        <Tag color={job.engine === 'vieneu' ? 'purple' : 'blue'}>
-                            {job.engine === 'vieneu' ? 'VieNeu' : 'Edge-TTS'}
-                        </Tag>
+                        <Tag color={engineTag.color}>{engineTag.label}</Tag>
                     </Space>
                 }
                 placement="bottom"

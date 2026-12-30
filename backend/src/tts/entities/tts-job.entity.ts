@@ -7,7 +7,7 @@ export type TtsScope = (typeof TTS_SCOPES)[number];
 export const TTS_JOB_STATUSES = ['pending', 'running', 'stopped', 'completed', 'failed'] as const;
 export type TtsJobStatus = (typeof TTS_JOB_STATUSES)[number];
 
-export const TTS_ENGINES = ['edge-tts', 'vieneu', 'zerotts'] as const;
+export const TTS_ENGINES = ['edge-tts', 'vieneu', 'zerotts', 'vina'] as const;
 export type TtsEngine = (typeof TTS_ENGINES)[number];
 
 export const TTS_ENGINE = 'edge-tts';
@@ -47,6 +47,9 @@ export const VIENEU_VOICES: { id: string; label: string }[] = [
     { id: 'Quốc Tuấn', label: 'Quốc Tuấn — nam, Bắc, tự nhiên' },
 ];
 
+/** Vina-TTS micro dùng cùng 25 giọng preset và giọng clone Hoài My với VieNeu. */
+export const VINA_VOICES: { id: string; label: string }[] = VIENEU_VOICES;
+
 /** Tên truyền vào ZeroTTS `synthesize(voice=...)`. maichi là giọng mặc định. */
 export const ZEROTTS_VOICES: { id: string; label: string }[] = [
     { id: 'maichi', label: 'Mai Chi — nữ, trẻ, kể chuyện' },
@@ -65,6 +68,9 @@ export function voicesForEngine(engine: string): { id: string; label: string }[]
     }
     if (engine === 'zerotts') {
         return ZEROTTS_VOICES;
+    }
+    if (engine === 'vina') {
+        return VINA_VOICES;
     }
     return EDGE_TTS_VOICES;
 }

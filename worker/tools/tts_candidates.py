@@ -24,6 +24,7 @@ if str(WORKER_DIR) not in sys.path:
 import edge_tts  # noqa: E402
 
 from tts_vieneu_client import synthesize_vieneu  # noqa: E402
+from tts_vina_client import synthesize_vina  # noqa: E402
 from tts_zerotts_client import synthesize_zerotts  # noqa: E402
 
 OUT_DIR = WORKER_DIR / "output" / "tts-eval"
@@ -48,6 +49,8 @@ CANDIDATES = {
     "08_edge_hoaimy_50": ("edge-tts", "vi-VN-HoaiMyNeural", "+50%", "cloud + rate 50%"),
     "09_zerotts_kimoanh": ("zerotts", "kimoanh", "+0%", "offline CPU, giọng ấm"),
     "10_zerotts_maichi": ("zerotts", "maichi", "+0%", "offline CPU, mặc định"),
+    "11_vina_clone_hoaimy": ("vina", "Hoài My (Clone)", "+0%", "Vina-TTS micro, clone từ edge-tts"),
+    "12_vina_quynhanh": ("vina", "Quỳnh Anh", "+0%", "Vina-TTS micro, preset nữ Bắc"),
 }
 
 
@@ -78,6 +81,8 @@ async def _render(label: str, engine: str, voice: str, rate: str) -> float:
         await _run_blocking(synthesize_vieneu, TEXT, out, voice)
     elif engine == "zerotts":
         await _run_blocking(synthesize_zerotts, TEXT, out, voice)
+    elif engine == "vina":
+        await _run_blocking(synthesize_vina, TEXT, out, voice)
     else:
         last = None
         for attempt in range(3):

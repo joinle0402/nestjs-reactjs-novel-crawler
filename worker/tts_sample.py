@@ -28,7 +28,7 @@ _EDGE_RATES = ("+50%", "+0%")
 
 def cache_filename(engine: str, voice: str, rate: str) -> str:
     voice_part = _INVALID_FILENAME.sub("_", voice)
-    if engine in ("vieneu", "zerotts"):
+    if engine in ("vieneu", "zerotts", "vina"):
         return f"{engine}__{voice_part}.mp3"
     rate_part = rate.replace("+", "plus").replace("-", "minus").replace("%", "")
     return f"edge-tts__{voice_part}__{rate_part}.mp3"
@@ -37,10 +37,13 @@ def cache_filename(engine: str, voice: str, rate: str) -> str:
 def _voice_ids(const_name: str) -> list[str]:
     entity = Path(__file__).resolve().parent.parent / "backend" / "src" / "tts" / "entities" / "tts-job.entity.ts"
     source = entity.read_text(encoding="utf-8")
-    match = re.search(rf"export const {const_name}.*?=\s*\[(.*?)\];", source, re.S)
-    if not match:
-        raise RuntimeError(f"Không thấy {const_name} trong {entity}")
-    return re.findall(r"id:\s*'([^']+)'", match.group(1))
+    alias = re.search(rf"export const {const_name}[^=]*=\s*([A-Z][A-Z0-9_]*)\s*;", source)
+    if alias:
+        return _voice_ids(alias.group(1))
+    match = re.search(rf"export const {const_name}[^=]*=\s*\[(.*?)\];", source, re.S)
+    if match:
+        return re.findall(r"id:\s*'([^']+)'", match.group(1))
+    raise RuntimeError(f"Không thấy {const_name} trong {entity}")
 
 
 def _ready(path: Path) -> bool:
@@ -79,6 +82,9 @@ def fill_cache(engine: str | None = None) -> None:
         if not engine or engine == "zerotts":
             for voice in _voice_ids("ZEROTTS_VOICES"):
                 _write_one("zerotts", voice, "+0%", release_engine=False)
+        if not engine or engine == "vina":
+            for voice in _voice_ids("VINA_VOICES"):
+                _write_one("vina", voice, "+0%", release_engine=False)
     finally:
         release_engines_if_not_kept()
 

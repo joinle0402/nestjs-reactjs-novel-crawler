@@ -23,6 +23,7 @@ import numpy as np  # noqa: E402
 
 from tts_eval import _f0, _load, _loudness, _pauses, _spectrum, _wer  # noqa: E402
 from tts_vieneu_client import synthesize_vieneu  # noqa: E402
+from tts_vina_client import synthesize_vina  # noqa: E402
 from tts_zerotts_client import synthesize_zerotts  # noqa: E402
 
 OUT_DIR = WORKER_DIR / "output" / "tts-hard"
@@ -72,6 +73,8 @@ def main() -> int:
         "vieneu_quynhanh": (synthesize_vieneu, "Quỳnh Anh"),
         "zerotts_maichi": (synthesize_zerotts, "maichi"),
         "zerotts_kimoanh": (synthesize_zerotts, "kimoanh"),
+        "vina_clone": (synthesize_vina, "Hoài My (Clone)"),
+        "vina_quynhanh": (synthesize_vina, "Quỳnh Anh"),
     }
 
     device = 0 if torch.cuda.is_available() else -1

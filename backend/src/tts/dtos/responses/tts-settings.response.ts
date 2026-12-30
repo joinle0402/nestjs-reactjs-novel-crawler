@@ -15,7 +15,7 @@ export class TtsEngineOption {
     @ApiProperty()
     label!: string;
 
-    @ApiProperty({ description: 'false với VieNeu: tốc độ % không đổi nhịp đọc' })
+    @ApiProperty({ description: 'false với engine offline: tốc độ % không đổi nhịp đọc' })
     rateApplies!: boolean;
 
     @ApiProperty({ type: [TtsVoiceOption] })

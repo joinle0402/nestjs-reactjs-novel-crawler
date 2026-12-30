@@ -1,4 +1,4 @@
-"""Dừng các process engine TTS (VieNeu / ZeroTTS) đang giữ model trong RAM/VRAM.
+"""Dừng các process engine TTS (VieNeu / ZeroTTS / Vina-TTS) đang giữ model trong RAM/VRAM.
 
 Khi tắt "Giữ engine trong bộ nhớ" (keepEngineWarm = false, mặc định), engine tự tắt
 ngay khi xong việc. Script này dùng khi engine vẫn còn sống (bật giữ ấm, hoặc process

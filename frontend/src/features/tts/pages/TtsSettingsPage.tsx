@@ -175,7 +175,7 @@ export function TtsSettingsPage() {
         <Card title="Cài đặt TTS" style={{ maxWidth: 640 }}>
             <Typography.Paragraph type="secondary">
                 Mặc định cho lần tạo audio sau. Popup trên trang truyện có thể sửa riêng cho một lần chạy.
-                VieNeu và ZeroTTS chạy offline trên máy này; lần đầu tải model có thể mất vài phút.
+                VieNeu, ZeroTTS và Vina-TTS chạy offline trên máy này; lần đầu tải model có thể mất vài phút.
                 Nhạc nền có thể trộn thẳng vào MP3 hoặc chọn lúc nghe / lúc upload Drive.
             </Typography.Paragraph>
             {settingsQuery.isError ? (
@@ -216,7 +216,7 @@ export function TtsSettingsPage() {
                         extra={
                             rateApplies
                                 ? 'Ví dụ +50% (nhanh hơn), +0% (bình thường), -20% (chậm hơn).'
-                                : 'VieNeu đọc theo nhịp của giọng. Giá trị này chỉ có tác dụng khi chuyển lại edge-tts.'
+                                : 'Engine offline đọc theo nhịp của giọng. Giá trị này chỉ có tác dụng khi chuyển lại edge-tts.'
                         }
                         rules={[
                             { required: true, message: 'Nhập tốc độ' },
@@ -237,7 +237,7 @@ export function TtsSettingsPage() {
                         name="keepEngineWarm"
                         label="Giữ engine trong bộ nhớ"
                         valuePropName="checked"
-                        extra="Áp dụng cho VieNeu/ZeroTTS. Bật: engine nạp model một lần rồi dùng lại cho các lần TTS, nghe thử và crawl sau đó (nhanh hơn). Tắt: engine tắt ngay khi xong việc để giải phóng RAM/VRAM, lần sau nạp lại model."
+                        extra="Áp dụng cho engine offline (VieNeu/ZeroTTS/Vina-TTS). Bật: engine nạp model một lần rồi dùng lại cho các lần TTS, nghe thử và crawl sau đó (nhanh hơn). Tắt: engine tắt ngay khi xong việc để giải phóng RAM/VRAM, lần sau nạp lại model."
                     >
                         <Switch />
                     </Form.Item>
@@ -278,7 +278,7 @@ export function TtsSettingsPage() {
                         <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
                             {sampleText.trim() === DEFAULT_SAMPLE
                                 ? 'Đang mở mẫu đã lưu...'
-                                : engine === 'vieneu' || engine === 'zerotts'
+                                : selectedEngine?.rateApplies === false
                                   ? 'Đang tạo mẫu. Engine offline có thể cần vài phút nếu model chưa sẵn sàng.'
                                   : 'Đang tạo mẫu...'}
                         </Typography.Paragraph>
