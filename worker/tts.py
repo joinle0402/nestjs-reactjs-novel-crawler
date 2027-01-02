@@ -459,10 +459,12 @@ async def _write_vieneu_chunks(
 
     with tempfile.TemporaryDirectory(prefix="tts_chunk_", dir=_tts_temp_dir()) as tmp_dir:
         tmp = Path(tmp_dir)
+        # Chunk trung gian WAV (khi có ffmpeg để merge) tránh encode MP3 rồi decode lại.
+        suffix = ".wav" if _ffmpeg_on_path() else ".mp3"
         chunk_paths: list[Path] = []
         tasks = []
         for i, chunk_text in enumerate(chunks):
-            chunk_path = tmp / f"chunk_{i:03d}.mp3"
+            chunk_path = tmp / f"chunk_{i:03d}{suffix}"
             chunk_paths.append(chunk_path)
             tasks.append(
                 _tts_single_chunk(
@@ -758,7 +760,7 @@ def _merge_mp3_files(
 
             combined = AudioSegment.empty()
             for index, path in enumerate(chunk_paths):
-                seg = AudioSegment.from_mp3(str(path))
+                seg = AudioSegment.from_file(str(path))
                 if index > 0:
                     duration = gaps_ms[index - 1] if gaps_ms else gap_ms
                     if duration > 0:
@@ -960,9 +962,10 @@ class _ProgressiveChapterWriter:
     không re-encode lại toàn chương).
     """
 
-    def __init__(self, partial_path: Path, *, use_bgm: bool) -> None:
+    def __init__(self, partial_path: Path, *, use_bgm: bool, skip_loudnorm: bool = False) -> None:
         self.partial_path = partial_path
         self.use_bgm = use_bgm
+        self.skip_loudnorm = skip_loudnorm
         self.has_bgm = False
         self._bgm_checked = False
         self._bgm_src = None
@@ -1043,7 +1046,7 @@ class _ProgressiveChapterWriter:
     def add_chunk(self, chunk_path: Path, index: int, gap_ms: int, is_last: bool) -> None:
         from pydub import AudioSegment
 
-        seg = AudioSegment.from_mp3(str(chunk_path))
+        seg = AudioSegment.from_file(str(chunk_path))
         if self._encoder is None:
             self._start_encoder(seg.frame_rate, seg.channels)
         frame_rate = self._frame_rate
@@ -1068,11 +1071,15 @@ class _ProgressiveChapterWriter:
                 log_message(f"Lưu ý: không trộn được nhạc nền ({exc}) — giữ file giọng đọc.")
                 self.use_bgm = False
                 mixed = voice
-        normalized = _loudnorm_pcm(
-            mixed.raw_data,
-            frame_rate=frame_rate,
-            channels=channels,
-        )
+        if self.skip_loudnorm:
+            # Vina-TTS đã tự chuẩn hóa từng chunk (~-16 LUFS) khi sinh audio.
+            normalized = mixed.raw_data
+        else:
+            normalized = _loudnorm_pcm(
+                mixed.raw_data,
+                frame_rate=frame_rate,
+                channels=channels,
+            )
         self._encoder.write(normalized)
         self._fed_ms += len(voice)
 
@@ -1325,10 +1332,13 @@ async def _tts_chapter_progressive(
         done, total = increment_tts_chars_done(ch.id, delta)
         progress_timer.report(done, total, quiet=quiet)
 
-    writer = _ProgressiveChapterWriter(partial_path, use_bgm=use_bgm)
+    writer = _ProgressiveChapterWriter(
+        partial_path, use_bgm=use_bgm, skip_loudnorm=(engine == "vina")
+    )
     with tempfile.TemporaryDirectory(prefix="tts_chunk_", dir=_tts_temp_dir()) as tmp_dir:
         tmp = Path(tmp_dir)
-        chunk_paths = [tmp / f"chunk_{i:03d}.mp3" for i in range(len(chunks))]
+        suffix = ".wav" if engine in OFFLINE_ENGINES else ".mp3"
+        chunk_paths = [tmp / f"chunk_{i:03d}{suffix}" for i in range(len(chunks))]
         tasks = [
             asyncio.create_task(
                 _tts_single_chunk(
@@ -1453,7 +1463,9 @@ async def _tts_chapter(
             if use_bgm:
                 mixed = _mix_background_music_or_skip(output_path, quiet=quiet)
             # Chuẩn hóa âm lượng sau BGM để mọi chương (có/không nhạc) cùng mức nghe.
-            _apply_loudness_norm(output_path)
+            # Vina-TTS đã tự chuẩn hóa từng chunk về ~-16 LUFS nên bỏ lượt chuẩn hóa này.
+            if engine != "vina":
+                _apply_loudness_norm(output_path)
             if not output_path.is_file() or output_path.stat().st_size <= 0:
                 raise RuntimeError(f"Không tạo được file MP3: {output_path}")
             update_chapter_mp3(ch.id, str(output_path), has_bgm=mixed)

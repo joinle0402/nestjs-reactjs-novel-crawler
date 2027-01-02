@@ -35,74 +35,23 @@ _COVER_PLACEHOLDER = "xtruyendefault.png"
 _PAGE_LIMIT = 200  # API xtruyen tối đa 200 chương/trang dù xin limit lớn hơn
 _PAGE_DELAY_SEC = 0.15  # giãn nhẹ giữa các trang API khi lấy list dài
 
-# Bảng thay ký tự của xtruyen (base64 biến thể) -> base64 chuẩn.
-XTRUYEN_B64_MAP = {
-    "i": "e",
-    "W": "J",
-    "j": "y",
-    "E": "V",
-    "u": "W",
-    "B": "l",
-    "r": "1",
-    "U": "v",
-    "a": "F",
-    "y": "E",
-    "C": "c",
-    "Y": "/",
-    "l": "S",
-    "X": "t",
-    "L": "N",
-    "2": "n",
-    "7": "H",
-    "5": "8",
-    "x": "g",
-    "6": "G",
-    "k": "K",
-    "8": "w",
-    "z": "D",
-    "t": "h",
-    "K": "9",
-    "G": "L",
-    "v": "Y",
-    "P": "q",
-    "Z": "r",
-    "b": "z",
-    "e": "2",
-    "M": "u",
-    "n": "M",
-    "1": "3",
-    "F": "7",
-    "f": "Q",
-    "0": "i",
-    "p": "A",
-    "3": "I",
-    "4": "Z",
-    "O": "U",
-    "I": "x",
-    "w": "R",
-    "J": "O",
-    "q": "5",
-    "D": "T",
-    "c": "0",
-    "T": "+",
-    "S": "d",
-    "m": "6",
-    "-": "p",
-    "9": "4",
-    "o": "P",
-    "s": "s",
-    "A": "f",
-    "Q": "a",
-    "V": "j",
-    "_": "b",
-    "N": "B",
-    "d": "o",
-    "h": "X",
-    "R": "C",
-    "g": "k",
-    "H": "m",
-    "=": "=",
-}
+_STANDARD_B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+# Bảng chữ cái base64 biến thể của xtruyen (ký tự mã -> ký tự chuẩn), xếp theo
+# đúng thứ tự index 0..63 của base64 chuẩn. Site đổi bảng này khi bump reading.js;
+# bảng cũ giữ lại để giải mã được nội dung các trang còn cache bảng cũ.
+XTRUYEN_B64_ALPHABET = "FTplqPUj7eivdHz-BgZ02btfNo_6Q13wDEsaJLh54GMkIKuyRXxrmYV8O9WSCcAn"
+_LEGACY_XTRUYEN_B64_ALPHABET = "pNRzya673WkGnLJofwlDOEuhv4Q_CSiAxt0VgBH2d-PZsXMU8Ijbcre19qmF5KTY"
+
+
+def _build_b64_map(alphabet: str) -> dict[str, str]:
+    mapping = {ch: _STANDARD_B64_ALPHABET[idx] for idx, ch in enumerate(alphabet)}
+    mapping["="] = "="
+    return mapping
+
+
+XTRUYEN_B64_MAP = _build_b64_map(XTRUYEN_B64_ALPHABET)
+_LEGACY_XTRUYEN_B64_MAP = _build_b64_map(_LEGACY_XTRUYEN_B64_ALPHABET)
 
 _RE_ENCODED_DATA = re.compile(r'encodedData\s*:\s*"([^"]+)"')
 
@@ -125,17 +74,28 @@ def _retry_delay(response: requests.Response | None, attempt: int) -> float:
 
 def decode_encoded_data(encoded: str) -> str:
     """Giải mã ``encodedData`` của xtruyen -> HTML nội dung chương."""
-    try:
-        standard = "".join(XTRUYEN_B64_MAP[ch] for ch in encoded.strip())
-    except KeyError as exc:
-        raise ValueError(f"Ký tự lạ trong encodedData: {exc}") from exc
-    standard += "=" * (-len(standard) % 4)
-    raw = base64.b64decode(standard)
-    for wbits in (zlib.MAX_WBITS, zlib.MAX_WBITS + 32, -zlib.MAX_WBITS):
+    encoded = encoded.strip()
+    unknown: KeyError | None = None
+    mapped_any = False
+    for mapping in (XTRUYEN_B64_MAP, _LEGACY_XTRUYEN_B64_MAP):
         try:
-            return zlib.decompress(raw, wbits).decode("utf-8")
-        except (zlib.error, UnicodeDecodeError):
+            standard = "".join(mapping[ch] for ch in encoded)
+        except KeyError as exc:
+            unknown = exc
             continue
+        mapped_any = True
+        standard += "=" * (-len(standard) % 4)
+        try:
+            raw = base64.b64decode(standard)
+        except Exception:  # noqa: BLE001 - thử bảng ký tự kế tiếp
+            continue
+        for wbits in (zlib.MAX_WBITS, zlib.MAX_WBITS + 32, -zlib.MAX_WBITS):
+            try:
+                return zlib.decompress(raw, wbits).decode("utf-8")
+            except (zlib.error, UnicodeDecodeError):
+                continue
+    if not mapped_any and unknown:
+        raise ValueError(f"Ký tự lạ trong encodedData: {unknown}") from unknown
     raise ValueError("Không giải nén được encodedData của xtruyen.")
 
 

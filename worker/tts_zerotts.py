@@ -115,16 +115,21 @@ def synthesize(engine, request: dict) -> None:
 
     output_path = Path(output).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    wav_path = output_path.with_suffix(".zerotts.wav")
+    wav_only = output_path.suffix.lower() == ".wav"
+    wav_path = output_path if wav_only else output_path.with_suffix(".zerotts.wav")
+    success = False
     try:
         audio = engine.synthesize(text, voice=voice)
         engine.save_audio(audio, str(wav_path))
-        _wav_to_mp3(wav_path, output_path)
+        if not wav_only:
+            _wav_to_mp3(wav_path, output_path)
+        success = True
     finally:
-        try:
-            wav_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if not (wav_only and success):
+            try:
+                wav_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def main() -> int:

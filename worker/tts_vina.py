@@ -18,6 +18,9 @@ import unicodedata
 from pathlib import Path
 
 DEFAULT_VOICE = "Hải Đăng"
+# 4 thread nhanh hơn default (8 thread) trên CPU laptop vì đỡ throttle AVX2/VNNI.
+# Đặt VINA_TTS_THREADS=0 để quay lại để binary tự chọn.
+DEFAULT_THREADS = 4
 BUILTIN_VOICES = (
     "Adam bựa",
     "Trúc Ly",
@@ -93,11 +96,11 @@ def _vina_home() -> Path:
 def _thread_args() -> list[str]:
     raw = os.environ.get("VINA_TTS_THREADS", "").strip()
     if not raw:
-        return []
+        return ["--threads", str(DEFAULT_THREADS)]
     try:
         threads = int(raw)
     except ValueError:
-        return []
+        return ["--threads", str(DEFAULT_THREADS)]
     return ["--threads", str(threads)] if threads > 0 else []
 
 
@@ -257,8 +260,11 @@ def synthesize(engine, request: dict) -> None:
     binary = Path(engine["binary"])
     output_path = Path(output).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    wav_path = output_path.with_suffix(".vina.wav")
+    # Chunk trung gian có thể là WAV: bỏ 1 lần encode MP3 rồi decode lại ở tts.py.
+    wav_only = output_path.suffix.lower() == ".wav"
+    wav_path = output_path if wav_only else output_path.with_suffix(".vina.wav")
     text_path = output_path.with_suffix(".vina.txt")
+    success = False
     try:
         text_path.write_text(text, encoding="utf-8")
         _run_vina(
@@ -277,9 +283,14 @@ def synthesize(engine, request: dict) -> None:
         )
         if not wav_path.is_file() or wav_path.stat().st_size <= 44:
             raise RuntimeError("vina-tts không tạo được file WAV")
-        _wav_to_mp3(wav_path, output_path)
+        if not wav_only:
+            _wav_to_mp3(wav_path, output_path)
+        success = True
     finally:
-        for path in (wav_path, text_path):
+        cleanup = [text_path]
+        if not (wav_only and success):
+            cleanup.append(wav_path)
+        for path in cleanup:
             try:
                 path.unlink(missing_ok=True)
             except OSError:
